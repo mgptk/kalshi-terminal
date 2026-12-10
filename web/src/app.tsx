@@ -1,85 +1,46 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { Board, BoardGame, BoardTeam, LiveGame, PortfolioData } from "../../shared/types.ts";
+import { useCallback, useMemo, useState } from "preact/hooks";
+import type { PortfolioData, TradeSide } from "../../shared/types.ts";
 import { api } from "./api.ts";
-import { FrozenOrder } from "../../shared/order.ts";
 import { usd } from "./format.ts";
-import { GameCard } from "./components/GameCard.tsx";
 import { TradeSheet } from "./components/TradeSheet.tsx";
-import { BoxScoreSheet } from "./components/BoxScoreSheet.tsx";
-import { SettingsSheet } from "./components/SettingsSheet.tsx";
+import type { Order } from "./components/CardBits.tsx";
+import { type BoardMeta, eventOf, usePoll } from "./views/common.ts";
+import { CbbView } from "./views/CbbView.tsx";
+import { TennisView } from "./views/TennisView.tsx";
 
-/** null = no chip selected = all games. */
-type Filter = "in" | "pre" | "watch" | "active" | null;
+type Sport = "cbb" | "tennis";
+const SPORTS: [Sport, string][] = [
+  ["cbb", "Basketball"],
+  ["tennis", "Tennis"],
+];
 
-const eventOf = (ticker: string) => ticker.split("-").slice(0, 2).join("-");
-
-const BOARD_MS = 5000;
-const LIVE_MS = 8000;
 const PORTFOLIO_MS = 10000;
 
-/** setInterval that pauses while the app is in the background and refires on return. */
-function usePoll(fn: () => void, ms: number, deps: unknown[] = []) {
-  const ref = useRef(fn);
-  ref.current = fn;
-  useEffect(() => {
-    let t: ReturnType<typeof setInterval> | undefined;
-    const start = () => {
-      stop();
-      ref.current();
-      t = setInterval(() => ref.current(), ms);
-    };
-    const stop = () => t && clearInterval(t);
-    const onVis = () => (document.visibilityState === "visible" ? start() : stop());
-    start();
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      stop();
-      document.removeEventListener("visibilitychange", onVis);
-    };
-  }, deps);
+function savedSport(): Sport {
+  try {
+    return localStorage.getItem("sport") === "tennis" ? "tennis" : "cbb";
+  } catch {
+    return "cbb";
+  }
 }
 
 export function App() {
-  const [board, setBoard] = useState<Board | null>(null);
-  const [boardErr, setBoardErr] = useState<string | null>(null);
-  const [live, setLive] = useState<Record<string, LiveGame>>({});
+  const [sport, setSportState] = useState<Sport>(savedSport);
+  const setSport = (s: Sport) => {
+    setSportState(s);
+    try {
+      localStorage.setItem("sport", s);
+    } catch {}
+    window.scrollTo(0, 0);
+  };
+  const [meta, setMeta] = useState<Partial<Record<Sport, BoardMeta>>>({});
+  const current = meta[sport];
   const [portfolio, setPortfolio] = useState<PortfolioData | null>(null);
   const [portfolioErr, setPortfolioErr] = useState<string | null>(null);
-  const [filter, setFilter] = useState<Filter>(null);
-  const [trade, setTrade] = useState<{ game: BoardGame; team: BoardTeam } | null>(null);
-  const [boxGame, setBoxGame] = useState<string | null>(null);
+  const [trade, setTrade] = useState<{ side: TradeSide; matchup: string } | null>(null);
   const [settings, setSettings] = useState(false);
 
-  const loadBoard = useCallback(() => {
-    api
-      .board()
-      .then((b) => (setBoard(b), setBoardErr(null)))
-      .catch((e) => setBoardErr(e.message));
-  }, []);
-  usePoll(loadBoard, BOARD_MS);
-
-  // Live box stats (fouls, bonus, run) for games in progress — plus finals once.
-  const liveIds = useMemo(
-    () => (board?.games ?? []).filter((g) => g.espnId && (g.state === "in" || (g.state === "post" && !live[g.espnId!]))).map((g) => g.espnId!),
-    [board],
-  );
-  const liveKey = liveIds.join(",");
-  usePoll(
-    () => {
-      if (!liveIds.length) return;
-      const chunks: string[][] = [];
-      for (let i = 0; i < liveIds.length; i += 40) chunks.push(liveIds.slice(i, i + 40));
-      for (const c of chunks)
-        api
-          .live(c)
-          .then((r) => setLive((prev) => ({ ...prev, ...Object.fromEntries(r.games.map((g) => [g.id, g])) })))
-          .catch(() => {});
-    },
-    LIVE_MS,
-    [liveKey],
-  );
-
-  const tradingEnabled = !!board?.tradingEnabled;
+  const tradingEnabled = !!current?.tradingEnabled;
   const loadPortfolio = useCallback(() => {
     if (!tradingEnabled) return;
     api
@@ -92,51 +53,27 @@ export function App() {
   // Watchlist: server copy plus recent local taps (KV reads can lag a write by up to a minute).
   const [watchOverrides, setWatchOverrides] = useState<Record<string, { on: boolean; until: number }>>({});
   const watched = useMemo(() => {
-    const s = new Set(board?.watchlist ?? []);
+    const s = new Set(current?.watchlist ?? []);
     const now = Date.now();
     for (const [t, o] of Object.entries(watchOverrides)) if (o.until > now) o.on ? s.add(t) : s.delete(t);
     return s;
-  }, [board, watchOverrides]);
-  const toggleWatch = (g: BoardGame) => {
-    const on = !watched.has(g.eventTicker);
-    setWatchOverrides((prev) => ({ ...prev, [g.eventTicker]: { on, until: Date.now() + 90_000 } }));
-    api.watch(g.eventTicker, on).catch((e) => {
-      setWatchOverrides((prev) => ({ ...prev, [g.eventTicker]: { on: !on, until: Date.now() + 90_000 } }));
+  }, [current, watchOverrides]);
+  const toggleWatch = (eventTicker: string) => {
+    const on = !watched.has(eventTicker);
+    setWatchOverrides((prev) => ({ ...prev, [eventTicker]: { on, until: Date.now() + 90_000 } }));
+    api.watch(eventTicker, on).catch((e) => {
+      setWatchOverrides((prev) => ({ ...prev, [eventTicker]: { on: !on, until: Date.now() + 90_000 } }));
       alert(`Watchlist update failed: ${e.message}`);
     });
   };
 
-  // Games with a position or a resting order.
+  // Games/matches with a position or a resting order.
   const activeEvents = useMemo(() => {
     const s = new Set<string>();
     for (const p of portfolio?.positions ?? []) s.add(eventOf(p.ticker));
     for (const o of portfolio?.restingOrders ?? []) s.add(eventOf(o.ticker));
     return s;
   }, [portfolio]);
-
-  const counts = useMemo(() => {
-    const c = { in: 0, pre: 0, watch: 0, active: 0 };
-    for (const g of board?.games ?? []) {
-      if (g.state === "in") c.in++;
-      if (g.state === "pre") c.pre++;
-      if (activeEvents.has(g.eventTicker)) c.active++;
-      if (watched.has(g.eventTicker)) c.watch++;
-    }
-    return c;
-  }, [board, activeEvents, watched]);
-
-  // Tip time, then favorite price; live games keep their spot for the session.
-  const orderRef = useRef(new FrozenOrder());
-  const ordered = useMemo(() => orderRef.current.sort(board?.games ?? []), [board]);
-  const games = ordered.filter((g) =>
-    filter === null
-      ? true
-      : filter === "active"
-        ? activeEvents.has(g.eventTicker)
-        : filter === "watch"
-          ? watched.has(g.eventTicker)
-          : g.state === filter,
-  );
   const positionsByEvent = useMemo(() => {
     const m: Record<string, PortfolioData["positions"]> = {};
     for (const p of portfolio?.positions ?? []) (m[eventOf(p.ticker)] ??= []).push(p);
@@ -148,34 +85,54 @@ export function App() {
     return m;
   }, [portfolio]);
 
-  // Shade the pinned portfolio bar once it's stuck to the top.
-  const pbarRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = pbarRef.current;
-    if (!el) return;
-    const onScroll = () => {
-      const pinAt = parseFloat(getComputedStyle(el).top) || 0;
-      el.classList.toggle("stuck", el.getBoundingClientRect().top <= pinAt + 0.5 && window.scrollY > 0);
-    };
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, [tradingEnabled]);
+  const onCancel = async (o: Order) => {
+    try {
+      await api.cancel(o.orderId, o.ticker);
+    } catch (e: any) {
+      alert(`Cancel failed: ${e.message}`);
+    }
+    loadPortfolio();
+  };
 
-  const boxBoardGame = boxGame ? board?.games.find((g) => g.eventTicker === boxGame) : null;
+  const notices = (
+    <>
+      {portfolioErr && <div class="notice red">{portfolioErr}</div>}
+      {current && !tradingEnabled && <div class="notice">Trading off: {current.tradingDisabledReason}. Viewing only.</div>}
+    </>
+  );
+
+  const viewProps = {
+    portfolio,
+    tradingEnabled,
+    watched,
+    toggleWatch,
+    onBuy: (side: TradeSide, matchup: string) => setTrade({ side, matchup }),
+    onCancel,
+    onMeta: (m: BoardMeta) => setMeta((prev) => ({ ...prev, [sport]: m })),
+    positionsByEvent,
+    ordersByEvent,
+    activeEvents,
+    notices,
+    settingsOpen: settings,
+    onCloseSettings: () => setSettings(false),
+  };
 
   return (
     <div class="app">
       <div class="status-shade" />
       <header class="topbar">
         <div class="topbar-row">
-          <div class="brand">
-            CBB <span>Terminal</span>
+          <div class="sport-switch" role="tablist" aria-label="Sport">
+            {SPORTS.map(([k, label]) => (
+              <button role="tab" aria-selected={sport === k} class={sport === k ? "on" : ""} onClick={() => sport !== k && setSport(k)}>
+                {label}
+              </button>
+            ))}
           </div>
-          {board && <span class={`env ${board.kalshiEnv === "prod" ? "prod" : ""}`}>{board.kalshiEnv === "prod" ? "LIVE" : "DEMO"}</span>}
+          {current && <span class={`env ${current.kalshiEnv === "prod" ? "prod" : ""}`}>{current.kalshiEnv === "prod" ? "LIVE" : "DEMO"}</span>}
           <span class="spacer" />
           <span class="muted" style="font-size:12px">
-            {board ? dateLabel(board.date) : ""}
+            {current ? dateLabel(current.date) : ""}
           </span>
           <button class="icon-btn" onClick={() => setSettings(true)} aria-label="Settings">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -188,7 +145,7 @@ export function App() {
       </header>
 
       {tradingEnabled && (
-        <div class="portfolio-bar" ref={pbarRef}>
+        <div class="portfolio-bar" ref={pinRef}>
           <div class="portfolio num">
             <div class="pstat">
               <div class="label">Portfolio</div>
@@ -206,95 +163,33 @@ export function App() {
         </div>
       )}
 
-      <div class="filters">
-        {portfolioErr && <div class="notice red">{portfolioErr}</div>}
-        {board && !tradingEnabled && <div class="notice">Trading off: {board.tradingDisabledReason}. Viewing only.</div>}
+      {sport === "cbb" ? <CbbView key="cbb" {...viewProps} /> : <TennisView key="tennis" {...viewProps} />}
 
-        <div class="chips">
-          {(
-            [
-              ["in", "Live"],
-              ["pre", "Upcoming"],
-              ["watch", "Watchlist"],
-              ["active", "Active"],
-            ] as ["in" | "pre" | "watch" | "active", string][]
-          ).map(([k, label]) => (
-            // Tapping the selected chip clears the filter (back to all games).
-            <button
-              class={`chip ${filter === k ? "on" : ""}`}
-              aria-pressed={filter === k}
-              onClick={() => setFilter(filter === k ? null : k)}
-            >
-              {label}
-              <span class="count num">{counts[k]}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {boardErr && <div class="notice red" style="margin-top:12px">{boardErr}</div>}
-      {!board && !boardErr && <div class="empty">Loading today’s games…</div>}
-      {board && games.length === 0 && (
-        <div class="empty">
-          {!board.games.length
-            ? "No college basketball markets today."
-            : filter === "watch"
-              ? "Tap the ☆ on a game to add it to your watchlist."
-              : filter === "active"
-              ? tradingEnabled
-                ? "No open positions or orders in today’s games."
-                : "Trading is off, so there are no positions to show."
-              : "No games in this filter."}
-        </div>
-      )}
-
-      <div class="list">
-        {games.map((g) => (
-          <GameCard
-            key={g.eventTicker}
-            game={g}
-            live={g.espnId ? live[g.espnId] : undefined}
-            orders={ordersByEvent[g.eventTicker] ?? []}
-            positions={positionsByEvent[g.eventTicker] ?? []}
-            watched={watched.has(g.eventTicker)}
-            onToggleWatch={toggleWatch}
-            tradingEnabled={tradingEnabled}
-            onBuy={(game, team) => setTrade({ game, team })}
-            onBox={(game) => setBoxGame(game.eventTicker)}
-            onCancel={async (o) => {
-              try {
-                await api.cancel(o.orderId, o.ticker);
-              } catch (e: any) {
-                alert(`Cancel failed: ${e.message}`);
-              }
-              loadPortfolio();
-            }}
-          />
-        ))}
-      </div>
-
-      {board && (
-        <div class="updated">
-          Updated {new Date(board.updated).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}
-          {board.ranks.updated ? "" : " · rankings loading…"}
-        </div>
-      )}
-
-      {trade && board && (
+      {trade && current && (
         <TradeSheet
-          game={trade.game}
-          team={trade.team}
-          maxDollars={board.maxOrderDollars}
+          team={trade.side}
+          matchup={trade.matchup}
+          maxDollars={current.maxOrderDollars}
           cash={portfolio?.cash ?? null}
-          kalshiEnv={board.kalshiEnv}
+          kalshiEnv={current.kalshiEnv}
           onClose={() => setTrade(null)}
           onPlaced={loadPortfolio}
         />
       )}
-      {boxBoardGame && <BoxScoreSheet game={boxBoardGame} onClose={() => setBoxGame(null)} />}
-      {settings && board && <SettingsSheet board={board} onClose={() => setSettings(false)} onChanged={loadBoard} />}
     </div>
   );
+}
+
+/** Shade the pinned portfolio bar once it's stuck to the top. */
+function pinRef(el: HTMLDivElement | null) {
+  if (!el || (el as any)._pinWatch) return;
+  (el as any)._pinWatch = true;
+  const onScroll = () => {
+    const pinAt = parseFloat(getComputedStyle(el).top) || 0;
+    el.classList.toggle("stuck", el.getBoundingClientRect().top <= pinAt + 0.5 && window.scrollY > 0);
+  };
+  onScroll();
+  window.addEventListener("scroll", onScroll, { passive: true });
 }
 
 function dateLabel(key: string) {

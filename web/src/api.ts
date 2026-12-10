@@ -1,4 +1,4 @@
-import type { Board, ChartData, LiveGame, PortfolioData } from "../../shared/types.ts";
+import type { Board, ChartData, LiveGame, PortfolioData, TennisBoard } from "../../shared/types.ts";
 
 export class ApiError extends Error {
   status: number;
@@ -28,7 +28,9 @@ export const api = {
   board: () => call<Board>("/api/board"),
   live: (ids: string[]) => call<{ games: LiveGame[] }>(`/api/live?ids=${ids.join(",")}`),
   box: (espnId: string) => call<LiveGame>(`/api/box/${espnId}`),
-  chart: (eventTicker: string) => call<ChartData>(`/api/chart/${eventTicker}`),
+  chart: (eventTicker: string, path = "/api/chart") => call<ChartData>(`${path}/${eventTicker}`),
+  tennisBoard: () => call<TennisBoard>("/api/tennis/board"),
+  tennisRefresh: () => call<{ sources: Record<string, any> }>("/api/tennis/refresh", { method: "POST" }),
   portfolio: () => call<PortfolioData>("/api/portfolio"),
   order: (body: { ticker: string; priceCents: number; dollars: number; tif: "gtc" | "ioc" }) =>
     call<{ orderId: string; requested: number; filled: number; remaining: number; avgPriceCents: number | null }>(

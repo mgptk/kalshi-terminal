@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import type { BoardGame, BoardTeam } from "../../../shared/types.ts";
+import type { TradeSide } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { cents, usd } from "../format.ts";
 import { CloseIcon, Sheet } from "./Sheet.tsx";
@@ -13,8 +13,10 @@ const QUICK = [10, 25, 100, 500];
 const fmtAmount = (n: number) => String(Math.round(n * 100) / 100);
 
 export function TradeSheet(props: {
-  game: BoardGame;
-  team: BoardTeam;
+  /** The team or player being bought. */
+  team: TradeSide;
+  /** "Duke at UNC" / "Sinner vs Alcaraz" */
+  matchup: string;
   maxDollars: number;
   /** Available cash, or null if the portfolio hasn't loaded. */
   cash: number | null;
@@ -85,7 +87,7 @@ export function TradeSheet(props: {
         <div style="min-width:0">
           <div class="sheet-title">Buy Yes · {team.name}</div>
           <div class="sheet-sub num">
-            {props.game.teams[0].name} at {props.game.teams[1].name} · Ask {cents(team.market?.yesAsk)} · Bid{" "}
+            {props.matchup} · Ask {cents(team.market?.yesAsk)} · Bid{" "}
             {cents(team.market?.yesBid)}
             {props.kalshiEnv !== "prod" ? " · DEMO" : ""}
           </div>
