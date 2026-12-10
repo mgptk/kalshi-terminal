@@ -14,7 +14,7 @@ import { FrozenOrder, sortGames } from "../shared/order.ts";
 import { feeOptimizedDollars, maxOrderDollars } from "../shared/orderMath.ts";
 import { parseLive, parseMatches } from "../worker/tennis/kalshiTennis.ts";
 import { inWindow, matchState } from "../worker/tennis/board.ts";
-import { buildRankList, lookupRank, normName, officialRank, parseEspnRankings, parseWtaPage, pickUtrHit } from "../worker/tennis/ranks.ts";
+import { buildRankList, lookupRank, nameScore, normName, officialRank, parseEspnRankings, parseWtaPage, pickUtrHit, betterUtr, parseUtrProfile, utrCandidates, UTR_MATCHER, utrDue, utrQueries } from "../worker/tennis/ranks.ts";
 import { computeElo, pairHalves, SEED_ELO, tierOf, windowCut } from "../worker/tennis/elo.ts";
 
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
@@ -476,7 +476,68 @@ test("tennis: UTR search hit picking", () => {
   assert.equal(pickUtrHit(hits, { name: "Someone Else", gender: "men" }), null);
   // Unrated / non-pro display ("0.xx") gives no rating.
   const amateur = [{ source: { displayName: "Ann Bee", gender: "Female", singlesUtr: 4.2, singlesUtrDisplay: "4.xx", thirdPartyRankings: [] } }];
-  assert.deepEqual({ ...pickUtrHit(amateur, { name: "Ann Bee", gender: "women" })!, checked: 0 }, { utr: null, rank: null, checked: 0 });
+  assert.deepEqual({ ...pickUtrHit(amateur, { name: "Ann Bee", gender: "women" })!, checked: 0 }, { utr: null, rank: null, checked: 0, v: UTR_MATCHER });
+
+  // Real namesake cases: the rated pro wins over same-spelled non-pro profiles.
+  const ns = fx("utr_search_namesakes.json");
+  assert.equal(pickUtrHit(ns["Elmer Moller"], { name: "Elmer Moller", gender: "men" })!.utr, 14.51); // "Elmer Møller"
+  const miy = pickUtrHit(ns["Kenta (2004) Miyoshi"], { name: "Kenta (2004) Miyoshi", gender: "men" })!; // UTR: "Miyoshi Kenta"
+  assert.equal(miy.utr, 14.22);
+  assert.equal(miy.rank, 459);
+
+  // Punctuation: Kalshi "Maxime St-Hilaire". The full-name search finds nobody; the run-together
+  // query finds UTR's "Maxime Sthilaire" (pro, ATP rank, no rating yet) and "Maxime St. Hillaire".
+  const max = { name: "Maxime St-Hilaire", gender: "men" as const };
+  assert.equal(pickUtrHit(ns["query: Maxime St-Hilaire"], max), null);
+  const found = pickUtrHit(ns["query: Maxime StHilaire"], max)!;
+  assert.ok(found && found.rank! > 0, "should pick the ranked pro profile");
+  assert.deepEqual(betterUtr(null, found), found);
+  // Both of UTR's profiles for this player are candidates, ranked pro first.
+  assert.deepEqual(utrCandidates(ns["query: Maxime StHilaire"], max).slice(0, 2), [4666418, 4898522]);
+  assert.deepEqual(betterUtr(found, null), found);
+
+  // Hidden rating: the public profile page shows the whole number ("8.xx").
+  const page = readFileSync(new URL("./fixtures/utr_profile_hidden.html", import.meta.url), "utf8");
+  assert.deepEqual(parseUtrProfile(page), { band: 8, utr: null });
+  assert.deepEqual(parseUtrProfile('{"singlesUtrDisplay":"14.22"}'), { band: null, utr: 14.22 });
+  assert.deepEqual(parseUtrProfile('{"singlesUtrDisplay":"0.xx"}'), { band: null, utr: null });
+  assert.deepEqual(parseUtrProfile("<html>no data</html>"), { band: null, utr: null });
+  assert.deepEqual(parseUtrProfile('{"singlesUtrDisplay":"2.xx"}'), { band: null, utr: null }); // too low for a pro event
+  // A hidden-but-banded result beats a bare match.
+  assert.equal(betterUtr({ utr: null, rank: null, checked: 0 }, { utr: null, rank: null, checked: 0, band: 8 })!.band, 8);
+});
+
+test("tennis: name matching and UTR lookup scheduling", () => {
+  assert.equal(normName("Elmer Møller"), "elmer moller");
+  assert.equal(normName("Kenta (2004) Miyoshi"), "kenta miyoshi");
+  assert.equal(nameScore("Kenta Miyoshi", "Miyoshi Kenta"), 3);
+  assert.equal(nameScore("Elmer Moeller", "Elmer Møller"), 3);
+  assert.equal(nameScore("Luciano Emanuel Ambrogi", "Luciano Ambrogi"), 2);
+  assert.equal(nameScore("Fabio Zavalaga-Uculmana", "Fabio Zavalaga"), 2);
+  assert.equal(nameScore("Luciano Darderi", "Luciano Ambrogi"), 0);
+  assert.equal(nameScore("Ambrogi", "Luciano Ambrogi"), 0); // one word isn't enough
+  assert.equal(nameScore("Maxime St-Hilaire", "Maxime St. Hillaire"), 3); // punctuation + doubled letter
+  assert.equal(nameScore("Maxime St-Hilaire", "Maxime Sthilaire"), 3); // run together
+  assert.equal(nameScore("Maxime Saint-Hilaire", "Maxime St Hilaire"), 3);
+  assert.equal(nameScore("Thiago Seyboth Wild", "Thiago Seyboth-Wild"), 3);
+  assert.equal(nameScore("Mary O'Brien", "Mary OBrien"), 3);
+  assert.equal(nameScore("Beatriz Nahmias Melo Rodrigues", "Beatriz Nahmias Melo Rodr Bia Nahmias"), 2); // truncated + nickname
+  assert.equal(nameScore("Ana Rodrigues", "Ana Rodr"), 0); // truncation needs 3+ words
+  assert.deepEqual(utrQueries("Maxime St-Hilaire"), ["Maxime St-Hilaire", "Maxime StHilaire"]);
+  assert.deepEqual(utrQueries("Mary St. O'Brien"), ["Mary St. O'Brien", "Mary O'Brien", "Mary StOBrien"]);
+  assert.deepEqual(utrQueries("Luciano Emanuel Ambrogi"), ["Luciano Emanuel Ambrogi", "Luciano Ambrogi"]);
+  assert.deepEqual(utrQueries("Kenta (2004) Miyoshi"), ["Kenta Miyoshi"]);
+  // Accents and ø don't break official-rank lookups either.
+  assert.equal(lookupRank(buildRankList([{ rank: 187, name: "Elmer Møller" }]), "Elmer Moller"), 187);
+
+  const now = 1_800_000_000_000;
+  const day = 86400_000;
+  assert.ok(utrDue(undefined, now));
+  assert.ok(!utrDue({ utr: 14.2, rank: 300, checked: now - 3 * day, v: UTR_MATCHER }, now));
+  assert.ok(utrDue({ utr: 14.2, rank: 300, checked: now - 8 * day, v: UTR_MATCHER }, now)); // weekly refresh
+  assert.ok(!utrDue({ utr: null, rank: null, checked: now - day, v: UTR_MATCHER }, now));
+  assert.ok(utrDue({ utr: null, rank: null, checked: now - 3 * day, v: UTR_MATCHER }, now)); // misses retried after 2 days
+  assert.ok(utrDue({ utr: null, rank: null, checked: now - 60_000 }, now)); // missed by the old matcher
 });
 
 test("tennis: Elo pairs settled halves across pages and rates winners up", () => {

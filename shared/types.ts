@@ -135,6 +135,8 @@ export interface TennisPlayer extends TradeSide {
   rankSource: string | null;
   /** UTR singles rating (pros only; hidden for others). */
   utr: number | null;
+  /** When the rating is hidden: its whole-number part ("8.xx" -> 8). */
+  utrBand: number | null;
   elo: number | null;
   eloRank: number | null;
   /** Season record from Kalshi results, e.g. "12-5". */
@@ -206,6 +208,8 @@ export interface TennisBoard {
     sources: Record<string, { updated: string; via: string; count: number; error?: string }>;
   };
   elo: { updated: string | null; matches: number; through: string | null } | null;
+  /** UTR coverage for today's players. */
+  utr: { players: number; checked: number; rated: number; banded: number; ranked: number; lastError: string | null; lastErrorAt: string | null };
   kalshiEnv: string;
   tradingEnabled: boolean;
   tradingDisabledReason?: string;

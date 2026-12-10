@@ -13,7 +13,9 @@ function rankText(p: TennisPlayer) {
   return `#${p.rank}${tour ? ` ${tour}` : ""}`;
 }
 
-const utrText = (p: TennisPlayer) => (p.utr ? `UTR ${p.utr.toFixed(2)}` : null);
+/** "14.22", or "8.xx" when UTR hides the decimals. */
+const utrValue = (p: TennisPlayer) => (p.utr ? p.utr.toFixed(2) : p.utrBand ? `${p.utrBand}.xx` : null);
+const utrText = (p: TennisPlayer) => (utrValue(p) ? `UTR ${utrValue(p)}` : null);
 
 export function TennisCard(props: {
   match: TennisMatch;
@@ -133,11 +135,8 @@ export function TennisCard(props: {
                   <tr>
                     <td>{p.short}</td>
                     <td class="num">{p.rank ?? "—"}</td>
-                    <td class="num">{p.utr ? p.utr.toFixed(2) : "—"}</td>
-                    <td class="num">
-                      {p.elo ?? "—"}
-                      {p.eloRank ? <span class="faint"> #{p.eloRank}</span> : null}
-                    </td>
+                    <td class="num">{utrValue(p) ?? "—"}</td>
+                    <td class="num">{p.elo ?? "—"}</td>
                     <td class="num">{p.record ?? "—"}</td>
                   </tr>
                 ))}

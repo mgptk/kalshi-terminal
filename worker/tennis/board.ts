@@ -17,7 +17,7 @@ import {
   type PlayerInfo,
   type TennisMarket,
 } from "./kalshiTennis.ts";
-import { getTennisRanks, getUtr, officialRank, type TennisRankDoc, type UtrEntry } from "./ranks.ts";
+import { getTennisRanks, getUtr, getUtrStatus, officialRank, type TennisRankDoc, type UtrEntry } from "./ranks.ts";
 import { getElo, type EloDoc } from "./elo.ts";
 
 /** Price doc key for tennis, kept apart from basketball's. */
@@ -128,6 +128,21 @@ export async function tennisToday(env: Env, dateKey = etDateKey()): Promise<Tenn
   return { dateKey, matches, markets, players, live };
 }
 
+/** Today's players in UTR lookup order: live and upcoming matches by start time, finished ones last. */
+export function utrOrder(t: TennisToday): PlayerInfo[] {
+  const rank = (m: MatchInfo) => {
+    const st = matchState(t.live.get(m.milestoneId) ?? null, t.markets.get(m.eventTicker) ?? []).state;
+    return (st === "post" ? 1e11 : 0) + m.startTs;
+  };
+  const out = new Map<string, PlayerInfo>();
+  for (const m of [...t.matches].sort((a, b) => rank(a) - rank(b)))
+    for (const id of m.playerIds) {
+      const p = t.players.get(id);
+      if (p && !out.has(id)) out.set(id, p);
+    }
+  return [...out.values()];
+}
+
 /** Opening/closing price targets: tip is the scheduled start. */
 export function tennisPxTargets(t: TennisToday): Map<string, PxTarget> {
   const out = new Map<string, PxTarget>();
@@ -174,6 +189,7 @@ export function buildPlayer(
     rank: off.rank,
     rankSource: off.source,
     utr: utr?.utr ?? null,
+    utrBand: utr?.utr ? null : (utr?.band ?? null),
     elo: e && e[1] >= 5 ? Math.round(e[0]) : null,
     eloRank: e && e[1] >= 5 ? (elo?.rank[id] ?? null) : null,
     record: e && e[4] === year ? `${e[2]}-${e[3]}` : null,
@@ -183,13 +199,14 @@ export function buildPlayer(
 
 export async function buildTennisBoard(env: Env): Promise<TennisBoard> {
   const dateKey = etDateKey();
-  const [t, px, ranks, utr, elo, watchlist] = await Promise.all([
+  const [t, px, ranks, utr, elo, watchlist, utrStatus] = await Promise.all([
     tennisToday(env, dateKey),
     getPx(env, pxKey(dateKey)),
     getTennisRanks(env),
     getUtr(env),
     getElo(env).catch(() => null),
     getWatchlist(env).catch(() => [] as string[]),
+    getUtrStatus(env).catch(() => null),
   ]);
 
   const matches: TennisMatch[] = t.matches.map((m) => {
@@ -223,6 +240,17 @@ export async function buildTennisBoard(env: Env): Promise<TennisBoard> {
     };
   });
 
+  const ids = new Set(matches.flatMap((m) => m.teams.map((p) => p.id)));
+  const utrCov = { players: ids.size, checked: 0, rated: 0, banded: 0, ranked: 0 };
+  for (const id of ids) {
+    const e = utr[id];
+    if (!e) continue;
+    utrCov.checked++;
+    if (e.utr) utrCov.rated++;
+    else if (e.band) utrCov.banded++;
+    if (e.rank) utrCov.ranked++;
+  }
+
   const ts = tradingStatus(env);
   return {
     date: dateKey,
@@ -230,6 +258,7 @@ export async function buildTennisBoard(env: Env): Promise<TennisBoard> {
     matches: finalsLast(sortGames(matches)),
     ranks: { updated: ranks.updated, sources: ranks.sources },
     elo: elo ? { updated: elo.updated, matches: elo.matches, through: elo.through } : null,
+    utr: { ...utrCov, lastError: utrStatus?.lastError ?? null, lastErrorAt: utrStatus?.lastErrorAt ?? null },
     kalshiEnv: env.KALSHI_ENV === "prod" ? "prod" : "demo",
     tradingEnabled: ts.enabled,
     tradingDisabledReason: ts.reason,
