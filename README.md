@@ -125,7 +125,7 @@ Schedules (`wrangler.jsonc`): every 5 minutes, opening/closing prices and any mi
 | Record | Wins and losses this calendar year from the same Kalshi results |
 | Opening / closing price | Same rules as basketball, with the scheduled start as the cut-off |
 
-The Elo backfill takes roughly an hour after the first deploy, since it reads a few pages of history every 5 minutes. Until then the Elo column shows "—".
+The Elo backfill takes about 100 minutes after the first deploy (around 70,000 matches, a few pages every 5 minutes). Until then the Elo column shows "—".
 
 ## Development
 

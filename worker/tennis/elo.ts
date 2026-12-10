@@ -75,6 +75,29 @@ export function pairHalves(halves: Half[], pending: StateDoc["pending"]): { matc
   return { matches, pending: next };
 }
 
+/**
+ * Where a catch-up window can safely end. A recent lone half means its opponent
+ * settles just after the window, so stop before it; then step back past any
+ * match with one half inside the cut and one after, so neither half is skipped.
+ */
+export function windowCut(halves: Half[], holdBack: number): number {
+  const byEv = new Map<string, number[]>();
+  for (const h of halves) (byEv.get(h.ev) ?? byEv.set(h.ev, []).get(h.ev)!).push(h.ts);
+  let cut = holdBack;
+  for (const ts of byEv.values()) if (ts.length === 1 && ts[0] > holdBack - 7200) cut = Math.min(cut, ts[0] - 1);
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const ts of byEv.values()) {
+      const lo = Math.min(...ts);
+      if (lo <= cut && Math.max(...ts) > cut) {
+        cut = lo - 1;
+        changed = true;
+      }
+    }
+  }
+  return cut;
+}
+
 function addMatches(doc: ResultsDoc, matches: [number, string, string][], index: Map<string, number>) {
   for (const [ts, w, l] of matches) {
     let wi = index.get(w);
@@ -131,6 +154,7 @@ export async function eloStep(env: Env, budget = 6): Promise<string> {
   const index = new Map(doc.players.map((id, i) => [id, i]));
   let added = 0;
   let requests = 0;
+  let err: string | null = null;
 
   // 1) Archive backfill, newest page first, series by series.
   if (!state.hist.done) {
@@ -145,7 +169,13 @@ export async function eloStep(env: Env, budget = 6): Promise<string> {
       u.searchParams.set("series_ticker", series);
       u.searchParams.set("limit", "1000");
       if (state.hist.cursor) u.searchParams.set("cursor", state.hist.cursor);
-      const d = await fetchJson<{ markets: any[]; cursor?: string }>(u.toString(), undefined, 20000);
+      let d: { markets: any[]; cursor?: string };
+      try {
+        d = await fetchJson<{ markets: any[]; cursor?: string }>(u.toString(), undefined, 20000);
+      } catch (e: any) {
+        err = String(e?.message ?? e);
+        break; // rate limited or down: keep what we have, resume from this page next run
+      }
       requests++;
       const halves = (d.markets ?? []).map(toHalf).filter((h): h is Half => !!h);
       const p = pairHalves(halves, state.pending);
@@ -166,9 +196,10 @@ export async function eloStep(env: Env, budget = 6): Promise<string> {
 
   // 2) Everything settled since the archive cutoff (then since our newest result), series by series.
   //    A series only moves forward once its whole window has been read, so nothing is skipped.
-  if (state.hist.done && requests < budget) {
+  if (state.hist.done && requests < budget && !err) {
     const holdBack = Math.floor(Date.now() / 1000) - 600; // let both halves of a match settle
     for (const series of SERIES) {
+      if (err) break;
       const since = state.maxTs[series] ?? state.hist.cutoffTs ?? 0;
       let cursor = "";
       let complete = false;
@@ -180,7 +211,13 @@ export async function eloStep(env: Env, budget = 6): Promise<string> {
         u.searchParams.set("max_settled_ts", String(holdBack));
         u.searchParams.set("limit", "1000");
         if (cursor) u.searchParams.set("cursor", cursor);
-        const d = await fetchJson<{ markets: any[]; cursor?: string }>(u.toString(), undefined, 20000);
+        let d: { markets: any[]; cursor?: string };
+        try {
+          d = await fetchJson<{ markets: any[]; cursor?: string }>(u.toString(), undefined, 20000);
+        } catch (e: any) {
+          err = String(e?.message ?? e);
+          break; // this series stays where it was
+        }
         requests++;
         halves.push(...(d.markets ?? []).map(toHalf).filter((h): h is Half => !!h));
         await sleep(1200);
@@ -195,11 +232,7 @@ export async function eloStep(env: Env, budget = 6): Promise<string> {
         continue;
       }
       const p = pairHalves(halves, {});
-      // A recent lone half means its opponent's market settles just after the window: stop before it.
-      const lone = Object.values(p.pending)
-        .map((h) => h.ts)
-        .filter((ts) => ts > holdBack - 7200);
-      const upTo = lone.length ? Math.min(holdBack, Math.min(...lone) - 1) : holdBack;
+      const upTo = windowCut(halves, holdBack);
       const keep = p.matches.filter((m) => m[0] <= upTo);
       addMatches(doc, keep, index);
       added += keep.length;
@@ -215,7 +248,8 @@ export async function eloStep(env: Env, budget = 6): Promise<string> {
       clearCached("tennis:elo");
     }
   }
+  if (err) console.error("elo step stopped early:", err);
   return state.hist.done
-    ? `elo: ${doc.recs.length} matches, +${added}`
+    ? `elo: ${doc.recs.length} matches, +${added}${err ? " (stopped early)" : ""}`
     : `elo backfill: ${SERIES[state.hist.series] ?? "done"} (${doc.recs.length} matches so far)`;
 }

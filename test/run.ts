@@ -15,7 +15,7 @@ import { feeOptimizedDollars, maxOrderDollars } from "../shared/orderMath.ts";
 import { parseLive, parseMatches } from "../worker/tennis/kalshiTennis.ts";
 import { inWindow, matchState } from "../worker/tennis/board.ts";
 import { buildRankList, lookupRank, normName, officialRank, parseEspnRankings, parseWtaPage, pickUtrHit } from "../worker/tennis/ranks.ts";
-import { computeElo, pairHalves } from "../worker/tennis/elo.ts";
+import { computeElo, pairHalves, windowCut } from "../worker/tennis/elo.ts";
 
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
 const tests: [string, () => void | Promise<void>][] = [];
@@ -489,6 +489,13 @@ test("tennis: Elo pairs settled halves across pages and rates winners up", () =>
   assert.deepEqual(second.pending, {});
   // Both "no" (void-like) pairs are dropped.
   assert.deepEqual(pairHalves([h("E3", "A", false), h("E3", "B", false)], {}).matches, []);
+
+  // Catch-up window: stop before a recent lone half, and never split a match across the cut.
+  const hb = 10_000;
+  assert.equal(windowCut([h("A", "x", true, 5000), h("A", "y", false, 5001)], hb), hb);
+  assert.equal(windowCut([h("L", "x", true, 9000)], hb), 8999);
+  assert.equal(windowCut([h("L", "x", true, 9000), h("S", "a", true, 8990), h("S", "b", false, 9005)], hb), 8989);
+  assert.equal(windowCut([h("Old", "x", true, 100)], hb), hb); // stale lone half (voided opponent) doesn't block
 
   const y = 2026;
   const t = Date.UTC(y, 5, 1) / 1000;
