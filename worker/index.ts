@@ -6,7 +6,7 @@ import { chart, updatePx } from "./prices.ts";
 import { backfillResults, getRanks, getTeams, importKenpom, refreshRanks, retryMissingRanks } from "./ranks.ts";
 import { clearCached, type Env, etDateKey, HttpError, json } from "./util.ts";
 import { setWatched } from "./watchlist.ts";
-import { buildTennisBoard, pxKey, tennisPxTargets, tennisToday } from "./tennis/board.ts";
+import { buildTennisBoard, utrOrder, pxKey, tennisPxTargets, tennisToday } from "./tennis/board.ts";
 import { getTennisRanks, refreshTennisRanks, retryTennisRanks, updateUtr } from "./tennis/ranks.ts";
 import { eloStep } from "./tennis/elo.ts";
 import { TENNIS_SERIES } from "./kalshi.ts";
@@ -189,8 +189,8 @@ async function every5min(env: Env) {
   });
   await step("tennis utr", async () => {
     if (!today) return;
-    const players = [...today.players.values()];
-    await updateUtr(env, players, 20);
+    const waiting = await updateUtr(env, utrOrder(today), 40);
+    if (waiting) console.log(`tennis utr: ${waiting} players still to look up`);
   });
   await step("tennis ranks", () => retryTennisRanks(env));
   await step("tennis elo", async () => console.log(await eloStep(env, 6)));

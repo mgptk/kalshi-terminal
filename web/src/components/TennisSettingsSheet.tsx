@@ -84,12 +84,42 @@ export function TennisSettingsSheet(props: { board: TennisBoard; onClose: () => 
         );
       })}
       <p class="help">
-        Players outside these lists get their rank from UTR when UTR lists one. UTR ratings show for pros only and are looked up
-        about 20 players every 5 minutes, so new names fill in over the day.
+        Players outside these lists get their rank from UTR when UTR lists one.
       </p>
       <button class="secondary" style="margin-top:10px" disabled={busy} onClick={refresh}>
         {busy ? "Refreshing…" : "Refresh rankings now"}
       </button>
+
+      <div class="section-title" style="margin-top:18px">UTR (today’s players)</div>
+      <div class="src-row">
+        <span>Looked up</span>
+        <span class="s num">
+          {board.utr.checked} of {board.utr.players}
+        </span>
+      </div>
+      <div class="src-row">
+        <span>Rating found</span>
+        <span class="s num">
+          {board.utr.rated}
+          {board.utr.checked ? ` (${Math.round((board.utr.rated / board.utr.checked) * 100)}%)` : ""}
+        </span>
+      </div>
+      <div class="src-row">
+        <span>ATP/WTA rank on UTR</span>
+        <span class="s num">{board.utr.ranked}</span>
+      </div>
+      {board.utr.lastError && (
+        <div class="src-row">
+          <span>Last error</span>
+          <span class="s red">
+            {ago(board.utr.lastErrorAt)}: {board.utr.lastError}
+          </span>
+        </div>
+      )}
+      <p class="help">
+        About 40 players are looked up every 5 minutes, soonest matches first. UTR only shows ratings on pro profiles (players
+        with an ATP or WTA ranking); for others it hides the number unless you’re a paying UTR member, so those stay blank.
+      </p>
 
       <div class="section-title" style="margin-top:18px">Elo</div>
       <div class="src-row">

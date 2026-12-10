@@ -206,6 +206,8 @@ export interface TennisBoard {
     sources: Record<string, { updated: string; via: string; count: number; error?: string }>;
   };
   elo: { updated: string | null; matches: number; through: string | null } | null;
+  /** UTR coverage for today's players. */
+  utr: { players: number; checked: number; rated: number; ranked: number; lastError: string | null; lastErrorAt: string | null };
   kalshiEnv: string;
   tradingEnabled: boolean;
   tradingDisabledReason?: string;
