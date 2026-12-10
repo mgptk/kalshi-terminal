@@ -5,7 +5,7 @@ import { addDays, type Env, etDateKey, etMidnightTs, num, toCents } from "../uti
 import { getPx, type PxTarget } from "../prices.ts";
 import { tradingStatus } from "../access.ts";
 import { getWatchlist } from "../watchlist.ts";
-import { finalsLast, sortGames } from "../../shared/order.ts";
+import { sortTennis } from "../../shared/order.ts";
 import type { MarketQuote, TennisBoard, TennisLive, TennisMatch, TennisPlayer } from "../../shared/types.ts";
 import {
   getPlayers,
@@ -19,6 +19,7 @@ import {
 } from "./kalshiTennis.ts";
 import { getTennisRanks, getUtr, getUtrStatus, officialRank, type TennisRankDoc, type UtrEntry } from "./ranks.ts";
 import { getElo, type EloDoc } from "./elo.ts";
+import { noteStarts, type StartsDoc } from "./starts.ts";
 
 /** Price doc key for tennis, kept apart from basketball's. */
 export const pxKey = (dateKey: string) => `tennis-${dateKey}`;
@@ -91,6 +92,8 @@ export interface TennisToday {
   markets: Map<string, TennisMarket[]>; // by event ticker
   players: Map<string, PlayerInfo>;
   live: Map<string, TennisLive>; // by milestone id
+  /** Actual start (unix s) by milestone id, for matches seen in play. */
+  starts: StartsDoc;
 }
 
 /** Gather today's matches with their markets, players and live data. */
@@ -125,7 +128,11 @@ export async function tennisToday(env: Env, dateKey = etDateKey()): Promise<Tenn
     const finished = matchState(live.get(m.milestoneId) ?? null, ms).state === "post";
     return inWindow(m, dateKey, finished, nowS);
   });
-  return { dateKey, matches, markets, players, live };
+  const starts = await noteStarts(env, live, new Map(cand.map((m) => [m.milestoneId, m.startTs]))).catch((e) => {
+    console.error("tennis starts failed", e);
+    return {} as StartsDoc;
+  });
+  return { dateKey, matches, markets, players, live, starts };
 }
 
 /** Today's players in UTR lookup order: live and upcoming matches by start time, finished ones last. */
@@ -154,8 +161,8 @@ export function tennisPxTargets(t: TennisToday): Map<string, PxTarget> {
     out.set(m.eventTicker, {
       tickers: ordered.map((x) => x.ticker),
       openTime: Math.min(...ordered.map((x) => Date.parse(x.open_time) / 1000)),
-      // Close is only taken once the match is actually under way (start times are often "not before").
-      tipTs: st === "pre" ? null : m.startTs,
+      // Close is the last trade before the actual start (scheduled starts are often "not before").
+      tipTs: st === "pre" ? null : (t.starts[m.milestoneId] ?? m.startTs),
     });
   }
   return out;
@@ -232,6 +239,7 @@ export async function buildTennisBoard(env: Env): Promise<TennisBoard> {
       round: m.round,
       bestOf: m.bestOf,
       tip: new Date(m.startTs * 1000).toISOString(),
+      started: t.starts[m.milestoneId] ? new Date(t.starts[m.milestoneId] * 1000).toISOString() : null,
       state,
       detail,
       volume: ms.reduce((s, x) => s + (num(x.volume_fp) ?? 0), 0),
@@ -255,7 +263,7 @@ export async function buildTennisBoard(env: Env): Promise<TennisBoard> {
   return {
     date: dateKey,
     updated: new Date().toISOString(),
-    matches: finalsLast(sortGames(matches)),
+    matches: sortTennis(matches),
     ranks: { updated: ranks.updated, sources: ranks.sources },
     elo: elo ? { updated: elo.updated, matches: elo.matches, through: elo.through } : null,
     utr: { ...utrCov, lastError: utrStatus?.lastError ?? null, lastErrorAt: utrStatus?.lastErrorAt ?? null },
