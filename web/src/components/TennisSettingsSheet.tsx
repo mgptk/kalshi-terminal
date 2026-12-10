@@ -101,8 +101,9 @@ export function TennisSettingsSheet(props: { board: TennisBoard; onClose: () => 
         <span class="s">{board.elo?.through ? new Date(board.elo.through).toLocaleDateString() : "—"}</span>
       </div>
       <p class="help">
-        Elo is built from every Kalshi-settled singles match since mid-2025 (all six tours), then updated every 5 minutes. A
-        player needs 5 rated matches before an Elo shows.
+        Elo is built from every Kalshi-settled singles match since mid-2025 (all six tours), then updated every 5 minutes.
+        Players start at 2100 (tour), 1750 (Challenger / WTA 125) or 1500 (ITF) by their first match, and need 5 rated matches
+        before an Elo shows.
       </p>
       {msg && (
         <div class={`msg ${msg.ok ? "ok" : "err"}`} style="margin-top:12px">

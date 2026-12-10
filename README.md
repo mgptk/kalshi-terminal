@@ -121,7 +121,7 @@ Schedules (`wrangler.jsonc`): every 5 minutes, opening/closing prices and any mi
 | WTA rank | WTA's own rankings API (about 1,500 deep), with ESPN's top 150 as a backup |
 | Rank outside those lists | The ATP/WTA rank on the player's UTR profile, labelled "via UTR" |
 | UTR | UTR player search (unofficial). Shown for pros only; looked up about 20 players every 5 minutes and re-checked weekly. |
-| Elo | Every Kalshi-settled singles match since June 2025 (all six series), backfilled from Kalshi's historical markets and updated every 5 minutes. Starts at 1500, K = 250 / (matches + 5)^0.4. Shown after 5 matches. |
+| Elo | Every Kalshi-settled singles match since June 2025 (all six series), backfilled from Kalshi's historical markets and updated every 5 minutes. A player starts at 2100, 1750 or 1500 depending on whether their first match was tour level, Challenger / WTA 125 or ITF, since those pools rarely meet. K = 250 / (matches + 5)^0.4. Shown after 5 matches. The starting values were tuned on the results themselves; see `SEED_ELO` in `worker/tennis/elo.ts`. |
 | Record | Wins and losses this calendar year from the same Kalshi results |
 | Opening / closing price | Same rules as basketball, with the scheduled start as the cut-off |
 

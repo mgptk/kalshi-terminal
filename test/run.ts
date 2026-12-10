@@ -15,7 +15,7 @@ import { feeOptimizedDollars, maxOrderDollars } from "../shared/orderMath.ts";
 import { parseLive, parseMatches } from "../worker/tennis/kalshiTennis.ts";
 import { inWindow, matchState } from "../worker/tennis/board.ts";
 import { buildRankList, lookupRank, normName, officialRank, parseEspnRankings, parseWtaPage, pickUtrHit } from "../worker/tennis/ranks.ts";
-import { computeElo, pairHalves, windowCut } from "../worker/tennis/elo.ts";
+import { computeElo, pairHalves, SEED_ELO, tierOf, windowCut } from "../worker/tennis/elo.ts";
 
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
 const tests: [string, () => void | Promise<void>][] = [];
@@ -480,12 +480,12 @@ test("tennis: UTR search hit picking", () => {
 });
 
 test("tennis: Elo pairs settled halves across pages and rates winners up", () => {
-  const h = (ev: string, id: string, yes: boolean, ts = 100) => ({ ev, id, yes, ts });
+  const h = (ev: string, id: string, yes: boolean, ts = 100) => ({ ev, id, yes, ts, tier: 0 as const });
   const first = pairHalves([h("E1", "A", true), h("E1", "B", false), h("E2", "C", false)], {});
-  assert.deepEqual(first.matches, [[100, "A", "B"]]);
+  assert.deepEqual(first.matches, [[100, "A", "B", 0]]);
   assert.deepEqual(Object.keys(first.pending), ["E2"]);
   const second = pairHalves([h("E2", "D", true, 120)], first.pending);
-  assert.deepEqual(second.matches, [[120, "D", "C"]]);
+  assert.deepEqual(second.matches, [[120, "D", "C", 0]]);
   assert.deepEqual(second.pending, {});
   // Both "no" (void-like) pairs are dropped.
   assert.deepEqual(pairHalves([h("E3", "A", false), h("E3", "B", false)], {}).matches, []);
@@ -499,16 +499,23 @@ test("tennis: Elo pairs settled halves across pages and rates winners up", () =>
 
   const y = 2026;
   const t = Date.UTC(y, 5, 1) / 1000;
-  const doc = { players: ["A", "B", "C"], recs: [] as [number, number, number][] };
-  for (let i = 0; i < 6; i++) doc.recs.push([t + i, 0, 1]); // A beats B 6 times
-  doc.recs.push([t + 10, 2, 0]); // C upsets A
-  const e = computeElo(doc, y);
+  const flat = { 0: 1500, 1: 1500, 2: 1500 } as const;
+  const doc = { players: ["A", "B", "C"], recs: [] as [number, number, number, 0 | 1 | 2][] };
+  for (let i = 0; i < 6; i++) doc.recs.push([t + i, 0, 1, 0]); // A beats B 6 times
+  doc.recs.push([t + 10, 2, 0, 0]); // C upsets A
+  const e = computeElo(doc, y, flat);
   assert.ok(e.players.A[0] > 1500 && e.players.B[0] < 1500);
   assert.equal(e.players.A[1], 7);
   assert.deepEqual([e.players.A[2], e.players.A[3]], [6, 1]);
   assert.equal(e.rank.A, 1); // C has 1 match: unranked
   assert.equal(e.rank.C, undefined);
   assert.equal(e.matches, 7);
+
+  // Tier seeding: a player starts at the level of their first match.
+  assert.deepEqual([tierOf("KXATPMATCH-26DEC10AB"), tierOf("KXWTACHALLENGERMATCH-26DEC10AB"), tierOf("KXITFWMATCH-26DEC10AB")], [0, 1, 2]);
+  const seeded = computeElo({ players: ["T", "I", "J"], recs: [[t, 0, 1, 0], [t + 1, 2, 1, 2]] }, y);
+  assert.ok(seeded.players.T[0] > SEED_ELO[0] && seeded.players.J[0] > SEED_ELO[2]);
+  assert.ok(seeded.players.T[0] - seeded.players.J[0] > 400); // tour starter stays well above an ITF starter
 });
 
 let failed = 0;
