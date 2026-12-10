@@ -10,7 +10,8 @@ import { matchEvents } from "../worker/board.ts";
 import { closeFrom, openFrom } from "../worker/prices.ts";
 import { addDays, etDateKey, etMidnightTs, kalshiDateCode } from "../worker/util.ts";
 import { requireAccess } from "../worker/access.ts";
-import { FrozenOrder, sortGames } from "../shared/order.ts";
+import { FrozenOrder, sortGames, sortTennis, TennisOrder } from "../shared/order.ts";
+import { estimateStart, GAME_SEC, noteStarts } from "../worker/tennis/starts.ts";
 import { feeOptimizedDollars, maxOrderDollars } from "../shared/orderMath.ts";
 import { parseLive, parseMatches } from "../worker/tennis/kalshiTennis.ts";
 import { inWindow, matchState } from "../worker/tennis/board.ts";
@@ -577,6 +578,55 @@ test("tennis: Elo pairs settled halves across pages and rates winners up", () =>
   const seeded = computeElo({ players: ["T", "I", "J"], recs: [[t, 0, 1, 0], [t + 1, 2, 1, 2]] }, y);
   assert.ok(seeded.players.T[0] > SEED_ELO[0] && seeded.players.J[0] > SEED_ELO[2]);
   assert.ok(seeded.players.T[0] - seeded.players.J[0] > 400); // tour starter stays well above an ITF starter
+});
+
+test("tennis order: live by favorite close, upcoming by favorite open, ties by start, finished last", () => {
+  const side = (open: number | null, close: number | null, ask: number | null = null) =>
+    ({ name: "", abbr: "", market: ask === null ? null : { ticker: "", yesAsk: ask, yesBid: null, last: null, status: "active", result: null }, open, close }) as any;
+  const m = (ev: string, state: "pre" | "in" | "post", tip: string, started: string | null, a: any, b: any) =>
+    ({ eventTicker: ev, state, tip, started, teams: [a, b] }) as any;
+  const T = (h: number, min = 0) => `2026-12-10T${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}:00Z`;
+  const list = [
+    m("PRE-LOW", "pre", T(12), null, side(55, null), side(45, null)), // fav open 55
+    m("PRE-HIGH-LATE", "pre", T(15), null, side(20, null), side(80, null)), // fav open 80, later
+    m("PRE-HIGH-EARLY", "pre", T(14), null, side(80, null), side(20, null)), // fav open 80, earlier
+    m("LIVE-70", "in", T(9), T(10, 30), side(60, 70), side(40, 30)), // fav close 70
+    m("LIVE-90-LATE", "in", T(9), T(11), side(85, 90), side(15, 10)), // fav close 90, started 11:00
+    m("LIVE-90-EARLY", "in", T(11), T(10), side(85, 90), side(15, 10)), // fav close 90, started 10:00 (actual, not scheduled)
+    m("DONE", "post", T(8), T(8), side(99, 99), side(1, 1)),
+  ];
+  assert.deepEqual(
+    sortTennis(list).map((x) => x.eventTicker),
+    ["LIVE-90-EARLY", "LIVE-90-LATE", "LIVE-70", "PRE-HIGH-EARLY", "PRE-HIGH-LATE", "PRE-LOW", "DONE"],
+  );
+
+  // A live match whose close isn't recorded yet keeps the favorite's last pre-start price, not the live one.
+  const o = new TennisOrder();
+  const a = m("A", "pre", T(12), null, side(60, null, 75), side(40, null, 26));
+  const b = m("B", "in", T(10), T(10), side(50, 72), side(50, 28));
+  o.sort([a, b]);
+  const aLive = m("A", "in", T(12), T(12), side(60, null, 95), side(40, null, 6)); // live price jumped to 95
+  assert.deepEqual(o.sort([aLive, b]).map((x) => x.eventTicker), ["A", "B"]); // 75 (last pre) > 72
+  const aLive2 = m("A", "in", T(12), T(12), side(60, 70, 95), side(40, 30, 6)); // close recorded: 70
+  assert.deepEqual(o.sort([aLive2, b]).map((x) => x.eventTicker), ["B", "A"]);
+});
+
+test("tennis starts: first sighting in play, estimated back by games played, earliest wins", async () => {
+  const live = (status: string, sets: [number, number][]) => ({ milestoneId: "M", status, matchStatus: "", delayed: false, sets: sets.map((g) => ({ games: g })), game: null, server: null, winner: null, stats: null }) as any;
+  const now = 1_800_000_000;
+  const sched = now - 3600;
+  assert.equal(estimateStart(live("live", []), now, sched), now);
+  assert.equal(estimateStart(live("live", [[6, 4], [2, 1]]), now, sched), now - 13 * GAME_SEC);
+  // First seen interrupted (e.g. suspended overnight): fall back to the scheduled start.
+  assert.equal(estimateStart(live("interrupted", [[6, 2]]), now, now - 14 * 3600), now - 14 * 3600);
+
+  const store = new Map<string, string>();
+  const env: any = { KV: { get: async (k: string, t?: string) => (store.has(k) ? (t === "json" ? JSON.parse(store.get(k)!) : store.get(k)) : null), put: async (k: string, v: string) => void store.set(k, v) } };
+  const sm = new Map([["A", sched], ["B", sched]]);
+  const d1 = await noteStarts(env, new Map([["A", live("live", [[1, 0]])], ["B", live("not_started", [])]]), sm, now);
+  assert.deepEqual(d1, { A: now - GAME_SEC }); // B hasn't started
+  const d2 = await noteStarts(env, new Map([["A", live("live", [[5, 5]])]]), sm, now + 3000);
+  assert.equal(d2.A, now - GAME_SEC); // never moved later
 });
 
 let failed = 0;

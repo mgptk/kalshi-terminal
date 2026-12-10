@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { TennisBoard, TennisTour } from "../../../shared/types.ts";
 import { api } from "../api.ts";
-import { FrozenOrder } from "../../../shared/order.ts";
+import { TennisOrder } from "../../../shared/order.ts";
 import { TennisCard } from "../components/TennisCard.tsx";
 import { TennisSettingsSheet } from "../components/TennisSettingsSheet.tsx";
 import { updatedLabel, usePoll, type ViewProps } from "./common.ts";
@@ -55,8 +55,8 @@ export function TennisView(props: ViewProps) {
     return { st, tr };
   }, [board, activeEvents, watched, status, tour]);
 
-  // Start time, then favorite price; live matches keep their spot; finished ones sink.
-  const orderRef = useRef(new FrozenOrder());
+  // Live by favorite's close, upcoming by favorite's open (ties: start time); finished last.
+  const orderRef = useRef(new TennisOrder());
   const ordered = useMemo(() => orderRef.current.sort(board?.matches ?? []), [board]);
   const matches = ordered.filter((m) => (tour === null || m.tour === tour) && statusOk(m, status));
 

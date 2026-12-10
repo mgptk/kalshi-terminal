@@ -81,3 +81,52 @@ export class FrozenOrder {
     return finalsLast(sortGames(games, (g) => keys.get(g.eventTicker)!));
   }
 }
+
+// ---------------------------------------------------------------- Tennis
+
+export interface TennisOrderable extends Orderable {
+  /** ISO actual start, once seen in play. */
+  started: string | null;
+}
+
+const maxOf = (vals: (number | null)[]): number | null => {
+  const v = vals.filter((n): n is number => n !== null);
+  return v.length ? Math.max(...v) : null;
+};
+/** Favorite's opening price (the higher of the two players'). */
+export const favOpen = (m: Orderable) => maxOf(m.teams.map((t) => t.open));
+/** Favorite's closing price, taken at the actual start. */
+export const favClose = (m: Orderable) => maxOf(m.teams.map((t) => t.close));
+
+const ms = (iso: string | null) => (iso ? Date.parse(iso) : Number.POSITIVE_INFINITY);
+
+/**
+ * Tennis order:
+ * - live matches first, by the favorite's closing price (highest first), then actual start;
+ * - upcoming next, by the favorite's opening price (highest first), then scheduled start;
+ * - finished last, ordered like live ones.
+ * Opening and closing prices don't change, so cards stay put. `fallback` prices a match
+ * whose open/close isn't recorded yet (the close lands a minute or so after the start).
+ */
+export function sortTennis<G extends TennisOrderable>(matches: G[], fallback: (m: G) => number = currentFavPrice): G[] {
+  const group = (m: G) => (m.state === "in" ? 0 : m.state === "pre" ? 1 : 2);
+  const price = (m: G) => (m.state === "pre" ? favOpen(m) : favClose(m)) ?? fallback(m);
+  const start = (m: G) => (m.state === "pre" ? ms(m.tip) : ms(m.started ?? m.tip));
+  return [...matches].sort(
+    (a, b) => group(a) - group(b) || price(b) - price(a) || start(a) - start(b) || a.eventTicker.localeCompare(b.eventTicker),
+  );
+}
+
+/**
+ * sortTennis with memory: for a live match whose closing price isn't recorded
+ * yet, use the favorite's last price seen before it started instead of the
+ * moving live price.
+ */
+export class TennisOrder {
+  private lastPre = new Map<string, number>();
+
+  sort<G extends TennisOrderable>(matches: G[]): G[] {
+    for (const m of matches) if (m.state === "pre") this.lastPre.set(m.eventTicker, currentFavPrice(m));
+    return sortTennis(matches, (m) => this.lastPre.get(m.eventTicker) ?? currentFavPrice(m));
+  }
+}

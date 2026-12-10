@@ -190,7 +190,9 @@ export interface TennisMatch {
   tournament: string;
   round: string;
   bestOf: number | null;
-  tip: string | null; // ISO start
+  tip: string | null; // ISO scheduled (projected) start
+  /** ISO actual start, once the match has been seen in play. */
+  started: string | null;
   state: "pre" | "in" | "post";
   /** "Set 2", "Final", "Retired", "Interrupted", "Cancelled". */
   detail: string;
