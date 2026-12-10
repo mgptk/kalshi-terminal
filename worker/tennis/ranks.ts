@@ -18,9 +18,19 @@ export function normName(s: string): string {
     .trim();
 }
 
-/** Comparison key: also folds German-style spellings (Moeller = Möller = Moller). */
+/**
+ * Comparison key, looser than normName: folds German-style spellings
+ * (Moeller = Möller = Moller), doubled letters (Hillaire = Hilaire) and
+ * Saint/Sainte to St/Ste. Punctuation is already a word break
+ * ("St-Hilaire", "St. Hilaire" -> "st hilaire").
+ */
 export function nameKey(s: string): string {
-  return normName(s).replace(/([aou])e/g, "$1");
+  return normName(s)
+    .split(" ")
+    .map((w) => (w === "saint" ? "st" : w === "sainte" ? "ste" : w))
+    .join(" ")
+    .replace(/([aou])e/g, "$1")
+    .replace(/([a-z])\1+/g, "$1");
 }
 
 /**
@@ -34,6 +44,7 @@ export function nameScore(a: string, b: string): number {
   const sx = [...x].sort().join(" ");
   const sy = [...y].sort().join(" ");
   if (sx === sy) return 3;
+  if (x.join("") === y.join("")) return 3; // "St Hilaire" vs "Sthilaire"
   const [short, long] = x.length <= y.length ? [x, y] : [y, x];
   if (short.length >= 2 && short.every((t) => long.includes(t))) return 2;
   return 0;
@@ -183,7 +194,7 @@ export function getUtr(env: Env): Promise<UtrDoc> {
 }
 
 /** Bump when matching improves, so earlier misses are looked up again. */
-export const UTR_MATCHER = 2;
+export const UTR_MATCHER = 3;
 
 const isRated = (s: any) => typeof s.singlesUtr === "number" && s.singlesUtr > 0 && !/x/i.test(String(s.singlesUtrDisplay ?? ""));
 
@@ -207,11 +218,25 @@ export function pickUtrHit(hits: any[], p: Pick<PlayerInfo, "name" | "gender">):
   return { utr: isRated(s) ? Math.round(s.singlesUtr * 100) / 100 : null, rank: tr ? Number(tr.rank) : null, checked: Date.now(), v: UTR_MATCHER };
 }
 
-/** Search queries to try for a name: as listed, then first + last only. */
+/** Keep whichever lookup result says more: a rating beats a rank beats a bare match. */
+export function betterUtr(a: UtrEntry | null, b: UtrEntry | null): UtrEntry | null {
+  const w = (e: UtrEntry | null) => (e ? (e.utr ? 4 : 0) + (e.rank ? 2 : 0) + 1 : 0);
+  return w(b) > w(a) ? b : a;
+}
+
+/**
+ * Search queries to try for a name: as listed; then first + last only (when
+ * there are middle names); then, when the name has punctuation, with the
+ * punctuated parts run together ("Maxime St-Hilaire" -> "Maxime StHilaire"),
+ * which is how UTR's search finds some profiles.
+ */
 export function utrQueries(name: string): string[] {
   const clean = name.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
   const w = clean.split(" ");
-  return w.length >= 3 ? [clean, `${w[0]} ${w[w.length - 1]}`] : [clean];
+  const out = [clean];
+  if (w.length >= 3) out.push(`${w[0]} ${w[w.length - 1]}`);
+  if (/[-.'’]/.test(clean)) out.push(clean.replace(/\.\s*/g, "").replace(/[-'’]/g, ""));
+  return [...new Set(out)];
 }
 
 const UTR_STATUS_KEY = "tennis:utr:status";
@@ -257,7 +282,7 @@ export async function updateUtr(env: Env, players: PlayerInfo[], perRun = 40): P
           undefined,
           10000,
         );
-        entry = pickUtrHit(d.hits, p);
+        entry = betterUtr(entry, pickUtrHit(d.hits, p));
       } catch (e: any) {
         ok = false;
         lastError = `${p.name}: ${String(e?.message ?? e).slice(0, 160)}`;

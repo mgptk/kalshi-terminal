@@ -14,7 +14,7 @@ import { FrozenOrder, sortGames } from "../shared/order.ts";
 import { feeOptimizedDollars, maxOrderDollars } from "../shared/orderMath.ts";
 import { parseLive, parseMatches } from "../worker/tennis/kalshiTennis.ts";
 import { inWindow, matchState } from "../worker/tennis/board.ts";
-import { buildRankList, lookupRank, nameScore, normName, officialRank, parseEspnRankings, parseWtaPage, pickUtrHit, UTR_MATCHER, utrDue, utrQueries } from "../worker/tennis/ranks.ts";
+import { buildRankList, lookupRank, nameScore, normName, officialRank, parseEspnRankings, parseWtaPage, pickUtrHit, betterUtr, UTR_MATCHER, utrDue, utrQueries } from "../worker/tennis/ranks.ts";
 import { computeElo, pairHalves, SEED_ELO, tierOf, windowCut } from "../worker/tennis/elo.ts";
 
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
@@ -484,6 +484,15 @@ test("tennis: UTR search hit picking", () => {
   const miy = pickUtrHit(ns["Kenta (2004) Miyoshi"], { name: "Kenta (2004) Miyoshi", gender: "men" })!; // UTR: "Miyoshi Kenta"
   assert.equal(miy.utr, 14.22);
   assert.equal(miy.rank, 459);
+
+  // Punctuation: Kalshi "Maxime St-Hilaire". The full-name search finds nobody; the run-together
+  // query finds UTR's "Maxime Sthilaire" (pro, ATP rank, no rating yet) and "Maxime St. Hillaire".
+  const max = { name: "Maxime St-Hilaire", gender: "men" as const };
+  assert.equal(pickUtrHit(ns["query: Maxime St-Hilaire"], max), null);
+  const found = pickUtrHit(ns["query: Maxime StHilaire"], max)!;
+  assert.ok(found && found.rank! > 0, "should pick the ranked pro profile");
+  assert.deepEqual(betterUtr(null, found), found);
+  assert.deepEqual(betterUtr(found, null), found);
 });
 
 test("tennis: name matching and UTR lookup scheduling", () => {
@@ -495,6 +504,13 @@ test("tennis: name matching and UTR lookup scheduling", () => {
   assert.equal(nameScore("Fabio Zavalaga-Uculmana", "Fabio Zavalaga"), 2);
   assert.equal(nameScore("Luciano Darderi", "Luciano Ambrogi"), 0);
   assert.equal(nameScore("Ambrogi", "Luciano Ambrogi"), 0); // one word isn't enough
+  assert.equal(nameScore("Maxime St-Hilaire", "Maxime St. Hillaire"), 3); // punctuation + doubled letter
+  assert.equal(nameScore("Maxime St-Hilaire", "Maxime Sthilaire"), 3); // run together
+  assert.equal(nameScore("Maxime Saint-Hilaire", "Maxime St Hilaire"), 3);
+  assert.equal(nameScore("Thiago Seyboth Wild", "Thiago Seyboth-Wild"), 3);
+  assert.equal(nameScore("Mary O'Brien", "Mary OBrien"), 3);
+  assert.deepEqual(utrQueries("Maxime St-Hilaire"), ["Maxime St-Hilaire", "Maxime StHilaire"]);
+  assert.deepEqual(utrQueries("Mary St. O'Brien"), ["Mary St. O'Brien", "Mary O'Brien", "Mary StOBrien"]);
   assert.deepEqual(utrQueries("Luciano Emanuel Ambrogi"), ["Luciano Emanuel Ambrogi", "Luciano Ambrogi"]);
   assert.deepEqual(utrQueries("Kenta (2004) Miyoshi"), ["Kenta Miyoshi"]);
   // Accents and ø don't break official-rank lookups either.
