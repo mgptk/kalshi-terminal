@@ -54,6 +54,12 @@ export function clearCached(prefix: string) {
 }
 
 // ---- Fetch helpers -----------------------------------------------------------
+export async function fetchText(url: string, init?: RequestInit, timeoutMs = 10000): Promise<string> {
+  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new HttpError(res.status, `${new URL(url).host} ${res.status}`);
+  return res.text();
+}
+
 export async function fetchJson<T = any>(url: string, init?: RequestInit, timeoutMs = 10000): Promise<T> {
   let res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   for (let attempt = 1; res.status === 429 && attempt <= 2; attempt++) {

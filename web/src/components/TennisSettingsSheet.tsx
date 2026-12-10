@@ -105,6 +105,10 @@ export function TennisSettingsSheet(props: { board: TennisBoard; onClose: () => 
         </span>
       </div>
       <div class="src-row">
+        <span>First digit only (hidden)</span>
+        <span class="s num">{board.utr.banded}</span>
+      </div>
+      <div class="src-row">
         <span>ATP/WTA rank on UTR</span>
         <span class="s num">{board.utr.ranked}</span>
       </div>
@@ -117,8 +121,9 @@ export function TennisSettingsSheet(props: { board: TennisBoard; onClose: () => 
         </div>
       )}
       <p class="help">
-        About 40 players are looked up every 5 minutes, soonest matches first. UTR only shows ratings on pro profiles (players
-        with an ATP or WTA ranking); for others it hides the number unless you’re a paying UTR member, so those stay blank.
+        About 40 players are looked up every 5 minutes, soonest matches first. UTR shows full ratings only on pro profiles (players
+        with an ATP or WTA ranking). For others it hides the decimals, so those show as e.g. 8.xx, read from the player’s
+        public profile page.
       </p>
 
       <div class="section-title" style="margin-top:18px">Elo</div>

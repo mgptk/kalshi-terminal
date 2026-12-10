@@ -189,6 +189,7 @@ export function buildPlayer(
     rank: off.rank,
     rankSource: off.source,
     utr: utr?.utr ?? null,
+    utrBand: utr?.utr ? null : (utr?.band ?? null),
     elo: e && e[1] >= 5 ? Math.round(e[0]) : null,
     eloRank: e && e[1] >= 5 ? (elo?.rank[id] ?? null) : null,
     record: e && e[4] === year ? `${e[2]}-${e[3]}` : null,
@@ -240,12 +241,13 @@ export async function buildTennisBoard(env: Env): Promise<TennisBoard> {
   });
 
   const ids = new Set(matches.flatMap((m) => m.teams.map((p) => p.id)));
-  const utrCov = { players: ids.size, checked: 0, rated: 0, ranked: 0 };
+  const utrCov = { players: ids.size, checked: 0, rated: 0, banded: 0, ranked: 0 };
   for (const id of ids) {
     const e = utr[id];
     if (!e) continue;
     utrCov.checked++;
     if (e.utr) utrCov.rated++;
+    else if (e.band) utrCov.banded++;
     if (e.rank) utrCov.ranked++;
   }
 

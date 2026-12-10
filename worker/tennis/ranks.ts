@@ -1,6 +1,6 @@
 // Tennis rankings: official ATP/WTA singles ranks (ESPN top 150, the WTA's own
 // list deeper) and UTR ratings, looked up a few players at a time and cached.
-import { cached, clearCached, type Env, fetchJson } from "../util.ts";
+import { cached, clearCached, type Env, fetchJson, fetchText } from "../util.ts";
 import type { PlayerInfo } from "./kalshiTennis.ts";
 
 // Letters that NFD doesn't split into base + accent.
@@ -47,6 +47,9 @@ export function nameScore(a: string, b: string): number {
   if (x.join("") === y.join("")) return 3; // "St Hilaire" vs "Sthilaire"
   const [short, long] = x.length <= y.length ? [x, y] : [y, x];
   if (short.length >= 2 && short.every((t) => long.includes(t))) return 2;
+  // Truncated words ("Rodr" for "Rodrigues"), only with 3+ words in common to avoid namesakes.
+  const near = (t: string, u: string) => t === u || (Math.min(t.length, u.length) >= 4 && (t.startsWith(u) || u.startsWith(t)));
+  if (short.length >= 3 && short.every((t) => long.some((u) => near(t, u)))) return 2;
   return 0;
 }
 
@@ -183,6 +186,9 @@ export interface UtrEntry {
   rank: number | null; // ATP/WTA rank UTR shows for pros
   checked: number; // ms
   v?: number; // matcher version (UTR_MATCHER)
+  uid?: number; // UTR profile id of the matched profile
+  /** Whole-number part of a hidden rating ("8.xx" -> 8), from the public profile page. */
+  band?: number | null;
 }
 
 const UTR_KEY = "tennis:utr:v1";
@@ -194,7 +200,7 @@ export function getUtr(env: Env): Promise<UtrDoc> {
 }
 
 /** Bump when matching improves, so earlier misses are looked up again. */
-export const UTR_MATCHER = 3;
+export const UTR_MATCHER = 4;
 
 const isRated = (s: any) => typeof s.singlesUtr === "number" && s.singlesUtr > 0 && !/x/i.test(String(s.singlesUtrDisplay ?? ""));
 
@@ -203,24 +209,67 @@ const isRated = (s: any) => typeof s.singlesUtr === "number" && s.singlesUtr > 0
  * names or spelling (Møller / Moller). Among matches, a rated pro profile wins:
  * Kalshi only lists pro events, and UTR hides ratings on non-pro profiles.
  */
-export function pickUtrHit(hits: any[], p: Pick<PlayerInfo, "name" | "gender">): UtrEntry | null {
+const rankOf = (s: any, tour: string) => (s.thirdPartyRankings ?? []).find((r: any) => r.source === tour && r.type === "Singles" && r.rank > 0);
+
+/** Profiles in the search hits that match this player (name and gender), best first. */
+function utrPool(hits: any[], p: Pick<PlayerInfo, "name" | "gender">, minScore = 1): any[] {
   const g = p.gender === "women" ? "female" : p.gender === "men" ? "male" : null;
   const tour = p.gender === "women" ? "WTA" : "ATP";
-  const rankOf = (s: any) => (s.thirdPartyRankings ?? []).find((r: any) => r.source === tour && r.type === "Singles" && r.rank > 0);
-  const pool = (hits ?? [])
+  const worth = (c: { s: any; score: number }) => (isRated(c.s) ? 100 : 0) + (rankOf(c.s, tour) ? 10 : 0) + (c.s.isPro ? 5 : 0) + c.score;
+  return (hits ?? [])
     .map((h) => h.source ?? h)
     .map((s) => ({ s, score: nameScore(p.name, s.displayName ?? `${s.firstName ?? ""} ${s.lastName ?? ""}`) }))
-    .filter((c) => c.score > 0 && (!g || !c.s.gender || String(c.s.gender).toLowerCase() === g));
-  if (pool.length === 0) return null;
-  const worth = (c: { s: any; score: number }) => (isRated(c.s) ? 100 : 0) + (rankOf(c.s) ? 10 : 0) + (c.s.isPro ? 5 : 0) + c.score;
-  const { s } = pool.reduce((best, c) => (worth(c) > worth(best) ? c : best));
-  const tr = rankOf(s);
-  return { utr: isRated(s) ? Math.round(s.singlesUtr * 100) / 100 : null, rank: tr ? Number(tr.rank) : null, checked: Date.now(), v: UTR_MATCHER };
+    .filter((c) => c.score >= minScore && (!g || !c.s.gender || String(c.s.gender).toLowerCase() === g))
+    .sort((a, b) => worth(b) - worth(a))
+    .map((c) => c.s);
+}
+
+/**
+ * UTR profile ids whose name matches this player word for word, best first
+ * (UTR often has duplicate profiles of one player). Looser matches are left
+ * out: common names have many namesakes.
+ */
+export function utrCandidates(hits: any[], p: Pick<PlayerInfo, "name" | "gender">): number[] {
+  return utrPool(hits, p, 3)
+    .map((s) => Number(s.id))
+    .filter((n) => Number.isFinite(n) && n > 0);
+}
+
+export function pickUtrHit(hits: any[], p: Pick<PlayerInfo, "name" | "gender">): UtrEntry | null {
+  const tour = p.gender === "women" ? "WTA" : "ATP";
+  const s = utrPool(hits, p)[0];
+  if (!s) return null;
+  const tr = rankOf(s, tour);
+  const uid = Number(s.id);
+  return {
+    utr: isRated(s) ? Math.round(s.singlesUtr * 100) / 100 : null,
+    rank: tr ? Number(tr.rank) : null,
+    checked: Date.now(),
+    v: UTR_MATCHER,
+    ...(Number.isFinite(uid) && uid > 0 ? { uid } : {}),
+  };
+}
+
+/**
+ * The player's singles rating from their public UTR profile page, which shows
+ * the whole number even when the decimals are hidden ("8.xx").
+ * The page embeds the player's own data before any other players'.
+ */
+const PRO_FLOOR = 5;
+
+export function parseUtrProfile(html: string): { band: number | null; utr: number | null } {
+  const m = html.match(/singlesUtrDisplay\\?"\s*:\s*\\?"(\d{1,2})\.(xx|\d{1,2})\\?"/i);
+  if (!m) return { band: null, utr: null };
+  const whole = Number(m[1]);
+  // Anyone in a pro event is well above 5; a lower number is a namesake or a stale profile.
+  if (m[2].toLowerCase() === "xx") return { band: whole >= PRO_FLOOR ? whole : null, utr: null };
+  const v = Number(`${m[1]}.${m[2]}`);
+  return { band: null, utr: v > 0 ? v : null };
 }
 
 /** Keep whichever lookup result says more: a rating beats a rank beats a bare match. */
 export function betterUtr(a: UtrEntry | null, b: UtrEntry | null): UtrEntry | null {
-  const w = (e: UtrEntry | null) => (e ? (e.utr ? 4 : 0) + (e.rank ? 2 : 0) + 1 : 0);
+  const w = (e: UtrEntry | null) => (e ? (e.utr ? 8 : 0) + (e.band ? 4 : 0) + (e.rank ? 2 : 0) + 1 : 0);
   return w(b) > w(a) ? b : a;
 }
 
@@ -274,6 +323,7 @@ export async function updateUtr(env: Env, players: PlayerInfo[], perRun = 40): P
   let lastError: string | null = null;
   for (const p of due.slice(0, perRun)) {
     let entry: UtrEntry | null = null;
+    const uids: number[] = [];
     let ok = true;
     for (const q of utrQueries(p.name)) {
       try {
@@ -283,6 +333,7 @@ export async function updateUtr(env: Env, players: PlayerInfo[], perRun = 40): P
           10000,
         );
         entry = betterUtr(entry, pickUtrHit(d.hits, p));
+        for (const u of utrCandidates(d.hits, p)) if (!uids.includes(u)) uids.push(u);
       } catch (e: any) {
         ok = false;
         lastError = `${p.name}: ${String(e?.message ?? e).slice(0, 160)}`;
@@ -296,6 +347,29 @@ export async function updateUtr(env: Env, players: PlayerInfo[], perRun = 40): P
     }
     if (failures >= 3) break;
     if (!ok) continue; // leave it due; try again next run
+    if (entry && !entry.utr && entry.uid) {
+      // Rating hidden in search: the public profile page still shows the whole number. If the
+      // chosen profile has none (e.g. a ranked pro profile with no rating yet), try up to two
+      // other profiles with the same name; the rank stays from the chosen one.
+      let stop = false;
+      const order = uids.slice(0, 3); // word-for-word matches only, best first
+      for (const uid of order) {
+        try {
+          const prof = parseUtrProfile(await fetchText(`https://app.utrsports.net/profile/${uid}`, undefined, 10000));
+          await sleepMs(300);
+          if (prof.utr || prof.band) {
+            entry = { ...entry, band: prof.band, ...(prof.utr ? { utr: prof.utr } : {}) };
+            break;
+          }
+        } catch (e: any) {
+          lastError = `${p.name} profile: ${String(e?.message ?? e).slice(0, 160)}`;
+          console.error("UTR profile failed", lastError);
+          if (e?.status === 429 || e?.status === 403) stop = true;
+          break;
+        }
+      }
+      if (stop) break;
+    }
     doc[p.id] = entry ?? { utr: null, rank: null, checked: Date.now(), v: UTR_MATCHER };
     done++;
   }
