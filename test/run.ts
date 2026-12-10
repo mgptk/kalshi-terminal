@@ -12,6 +12,10 @@ import { addDays, etDateKey, etMidnightTs, kalshiDateCode } from "../worker/util
 import { requireAccess } from "../worker/access.ts";
 import { FrozenOrder, sortGames } from "../shared/order.ts";
 import { feeOptimizedDollars, maxOrderDollars } from "../shared/orderMath.ts";
+import { parseLive, parseMatches } from "../worker/tennis/kalshiTennis.ts";
+import { inWindow, matchState } from "../worker/tennis/board.ts";
+import { buildRankList, lookupRank, normName, officialRank, parseEspnRankings, parseWtaPage, pickUtrHit } from "../worker/tennis/ranks.ts";
+import { computeElo, pairHalves } from "../worker/tennis/elo.ts";
 
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
 const tests: [string, () => void | Promise<void>][] = [];
@@ -343,6 +347,161 @@ test("fee optimizer: adds contracts up to the next fee step", () => {
   assert.ok(tight.limited && tight.dollars + estimateFee(tight.contracts, 99) <= 11);
   // Never lowers an amount that's already over the limit.
   assert.equal(feeOptimizedDollars(50, 50, 1000, 20)!.dollars, 50);
+});
+
+// ---------------------------------------------------------------- Tennis
+
+test("tennis: milestones -> singles matches (exhibitions dropped)", () => {
+  const ms = fx("tennis_milestones.json").milestones;
+  const matches = parseMatches(ms);
+  assert.equal(matches.length, 43);
+  assert.ok(matches.every((m) => m.tour in { atp: 1, wta: 1, challenger: 1, itf: 1 }));
+  assert.equal(matches.filter((m) => m.tour === "itf").length, 12);
+  const m = matches.find((x) => x.eventTicker === "KXATPCHALLENGERMATCH-26DEC10HONCUI")!;
+  assert.equal(m.series, "KXATPCHALLENGERMATCH");
+  assert.equal(m.tournament, "ATP Challenger Nonthaburi");
+  assert.equal(m.bestOf, 3);
+  assert.equal(m.playerIds.length, 2);
+  // Every fixture ITF match is on the women's series.
+  assert.ok(matches.filter((x) => x.tour === "itf").every((x) => x.gender === "women" && x.series === "KXITFWMATCH"));
+});
+
+test("tennis: live scores follow milestone player order (swap, tiebreak, advantage)", () => {
+  const ids: [string, string] = ["P1", "P2"];
+  const raw = {
+    milestone_id: "M",
+    details: {
+      status: "live",
+      match_status: "2nd_set",
+      competitor1_id: "P2", // Kalshi lists the milestone's second player first
+      competitor2_id: "P1",
+      competitor1_round_scores: [{ outcome: "won", score: 7, tiebreak_score: 7 }, { outcome: "ongoing", score: 3 }],
+      competitor2_round_scores: [{ outcome: "lost", score: 6, tiebreak_score: 4 }, { outcome: "ongoing", score: 4 }],
+      competitor1_current_round_score: 40,
+      competitor2_current_round_score: 40,
+      advantage: "P1",
+      server: "P2",
+      winner: "",
+      competitor1_statistics: { aces: 5, double_faults: 1, first_serve_successful: 30, service_points_won: 35, service_points_lost: 15, points_won: 60, points_won_from_last_10: 6, breakpoints_won: 1, total_breakpoints: 3 },
+      competitor2_statistics: { aces: 2, double_faults: 4, first_serve_successful: 20, service_points_won: 25, service_points_lost: 25, points_won: 50, points_won_from_last_10: 4, breakpoints_won: 0, total_breakpoints: 2 },
+    },
+  };
+  const l = parseLive(raw, ids);
+  assert.deepEqual(l.sets, [
+    { games: [6, 7], tb: [4, 7] },
+    { games: [4, 3] },
+  ]);
+  assert.deepEqual(l.game, ["A", "40"]);
+  assert.equal(l.server, 1);
+  assert.equal(l.winner, null);
+  assert.equal(l.stats![0].aces, 2);
+  assert.equal(l.stats![1].aces, 5);
+  assert.equal(l.stats![1].firstServePct, 60); // 30 of 50 serve points
+  assert.equal(l.stats![1].last10, 6);
+
+  // Retired: no winner field, the last set winner is taken. No game points once closed.
+  const ret = parseLive(
+    { milestone_id: "M", details: { status: "closed", match_status: "retired", competitor1_id: "P1", competitor2_id: "P2", round_winners: ["P2", "P1"], competitor1_current_round_score: 15 } },
+    ids,
+  );
+  assert.equal(ret.winner, 0);
+  assert.equal(ret.game, null);
+  assert.equal(ret.server, null);
+
+  // Every real fixture entry parses.
+  for (const x of fx("tennis_live.json").live_datas) {
+    const p = parseLive(x, [x.details.competitor1_id, x.details.competitor2_id]);
+    assert.ok(Array.isArray(p.sets));
+    if (x.details.status === "closed" && x.details.winner) assert.notEqual(p.winner, null);
+  }
+});
+
+const liveOf = (status: string, sets = 0, matchStatus = "") =>
+  ({ milestoneId: "M", status, matchStatus, delayed: false, sets: Array.from({ length: sets }, () => ({ games: [1, 1] })), game: null, server: null, winner: null, stats: null }) as any;
+const mkt = (result: string, status = "finalized") => ({ result, status }) as any;
+
+test("tennis: match state from live data and markets", () => {
+  assert.deepEqual(matchState(liveOf("live", 2, "2nd_set"), []), { state: "in", detail: "Set 2" });
+  assert.deepEqual(matchState(liveOf("not_started"), [mkt("", "active"), mkt("", "active")]), { state: "pre", detail: "" });
+  assert.equal(matchState(liveOf("closed", 2, "ended"), []).detail, "Final");
+  assert.equal(matchState(liveOf("closed", 2, "retired"), []).detail, "Retired");
+  assert.deepEqual(matchState(liveOf("interrupted", 1), []), { state: "in", detail: "Interrupted" });
+  assert.deepEqual(matchState(liveOf("postponed", 1), []), { state: "in", detail: "Suspended" });
+  assert.deepEqual(matchState(liveOf("postponed"), []), { state: "pre", detail: "Delayed" });
+  assert.deepEqual(matchState(liveOf("cancelled"), []), { state: "post", detail: "Cancelled" });
+  // Voided (walkover before it starts): Kalshi settles both sides as "scalar".
+  assert.deepEqual(matchState(liveOf("not_started"), [mkt("scalar"), mkt("scalar")]), { state: "post", detail: "Void" });
+  // No live data but settled.
+  assert.deepEqual(matchState(null, [mkt("yes"), mkt("no")]), { state: "post", detail: "Final" });
+});
+
+test("tennis: day window is today in ET plus last night's unfinished matches", () => {
+  const day = "20261210";
+  const mid = etMidnightTs(day);
+  const at = (ts: number) => ({ startTs: ts }) as any;
+  const now = mid + 15 * 3600;
+  assert.ok(inWindow(at(mid + 60), day, true, now));
+  assert.ok(!inWindow(at(mid + 25 * 3600), day, false, now)); // tomorrow
+  assert.ok(inWindow(at(mid - 2 * 3600), day, false, now)); // last night, still going
+  assert.ok(!inWindow(at(mid - 2 * 3600), day, true, now)); // last night, finished
+  assert.ok(!inWindow(at(mid - 30 * 3600), day, false, now)); // stale
+});
+
+test("tennis: rankings by name (ESPN ATP, WTA), accents and short names", () => {
+  const atp = buildRankList(parseEspnRankings(fx("espn_tennis_rank_atp.json")));
+  const wta = buildRankList(parseWtaPage(fx("wta_rank_page0.json")));
+  assert.equal(Object.keys(atp.full).length, 150);
+  assert.equal(Object.keys(wta.full).length, 100);
+  assert.equal(lookupRank(atp, "Jannik Sinner"), 2);
+  assert.equal(lookupRank(atp, "JANNIK SINNER"), 2);
+  assert.equal(lookupRank(wta, "Elena Rybakina"), 1);
+  assert.equal(lookupRank(wta, "E. Rybakina"), 1); // "last f" key
+  assert.equal(normName("Fábio Zavalaga-Uculmana"), "fabio zavalaga uculmana");
+  assert.equal(lookupRank(atp, "Nobody Atall"), null);
+  // Women use WTA; men fall back to UTR's ATP rank, labelled as such.
+  const doc = { updated: "x", sources: {}, atp, wta };
+  assert.deepEqual(officialRank(doc, undefined, { name: "Elena Rybakina", gender: "women" }), { rank: 1, source: "WTA" });
+  assert.deepEqual(officialRank(doc, { utr: 14.68, rank: 163, checked: 0 }, { name: "Jan Kumstat", gender: "men" }), {
+    rank: 163,
+    source: "ATP (via UTR)",
+  });
+});
+
+test("tennis: UTR search hit picking", () => {
+  const hits = fx("utr_search_kumstat.json").hits;
+  const k = pickUtrHit(hits, { name: "Jan Kumstat", gender: "men" })!;
+  assert.equal(k.utr, 14.68);
+  assert.equal(k.rank, 163);
+  assert.equal(pickUtrHit(hits, { name: "Jan Kumstat", gender: "women" }), null);
+  assert.equal(pickUtrHit(hits, { name: "Someone Else", gender: "men" }), null);
+  // Unrated / non-pro display ("0.xx") gives no rating.
+  const amateur = [{ source: { displayName: "Ann Bee", gender: "Female", singlesUtr: 4.2, singlesUtrDisplay: "4.xx", thirdPartyRankings: [] } }];
+  assert.deepEqual({ ...pickUtrHit(amateur, { name: "Ann Bee", gender: "women" })!, checked: 0 }, { utr: null, rank: null, checked: 0 });
+});
+
+test("tennis: Elo pairs settled halves across pages and rates winners up", () => {
+  const h = (ev: string, id: string, yes: boolean, ts = 100) => ({ ev, id, yes, ts });
+  const first = pairHalves([h("E1", "A", true), h("E1", "B", false), h("E2", "C", false)], {});
+  assert.deepEqual(first.matches, [[100, "A", "B"]]);
+  assert.deepEqual(Object.keys(first.pending), ["E2"]);
+  const second = pairHalves([h("E2", "D", true, 120)], first.pending);
+  assert.deepEqual(second.matches, [[120, "D", "C"]]);
+  assert.deepEqual(second.pending, {});
+  // Both "no" (void-like) pairs are dropped.
+  assert.deepEqual(pairHalves([h("E3", "A", false), h("E3", "B", false)], {}).matches, []);
+
+  const y = 2026;
+  const t = Date.UTC(y, 5, 1) / 1000;
+  const doc = { players: ["A", "B", "C"], recs: [] as [number, number, number][] };
+  for (let i = 0; i < 6; i++) doc.recs.push([t + i, 0, 1]); // A beats B 6 times
+  doc.recs.push([t + 10, 2, 0]); // C upsets A
+  const e = computeElo(doc, y);
+  assert.ok(e.players.A[0] > 1500 && e.players.B[0] < 1500);
+  assert.equal(e.players.A[1], 7);
+  assert.deepEqual([e.players.A[2], e.players.A[3]], [6, 1]);
+  assert.equal(e.rank.A, 1); // C has 1 match: unranked
+  assert.equal(e.rank.C, undefined);
+  assert.equal(e.matches, 7);
 });
 
 let failed = 0;

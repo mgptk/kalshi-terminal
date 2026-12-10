@@ -1,9 +1,18 @@
 // Game ordering: by tip-off time, then by the favorite's price (highest first).
 // Once a game has tipped, its price stops affecting the order so cards don't jump around.
-import type { BoardGame, BoardTeam } from "./types.ts";
+import type { TradeSide } from "./types.ts";
+
+/** The bits of a game or match that ordering needs (basketball games and tennis matches both fit). */
+export interface Orderable {
+  eventTicker: string;
+  tip: string | null;
+  state: "pre" | "in" | "post";
+  teams: TradeSide[];
+}
+type BoardGame = Orderable;
 
 /** A team's current YES price: ask, falling back to last trade, then bid. */
-function teamPrice(t: BoardTeam): number | null {
+function teamPrice(t: TradeSide): number | null {
   const m = t.market;
   return m?.yesAsk ?? m?.last ?? m?.yesBid ?? null;
 }
@@ -32,14 +41,14 @@ export function favSortPrice(g: BoardGame): number {
 const tipMs = (g: BoardGame) => (g.tip ? Date.parse(g.tip) : Number.POSITIVE_INFINITY);
 
 /** Sort by tip time, then favorite price descending, then ticker for stability. */
-export function sortGames(games: BoardGame[], priceOf: (g: BoardGame) => number = favSortPrice): BoardGame[] {
+export function sortGames<G extends Orderable>(games: G[], priceOf: (g: G) => number = favSortPrice): G[] {
   return [...games].sort(
     (a, b) => tipMs(a) - tipMs(b) || priceOf(b) - priceOf(a) || a.eventTicker.localeCompare(b.eventTicker),
   );
 }
 
 /** Keep the given order but move finished games to the bottom. */
-export function finalsLast(games: BoardGame[]): BoardGame[] {
+export function finalsLast<G extends Orderable>(games: G[]): G[] {
   return [...games.filter((g) => g.state !== "post"), ...games.filter((g) => g.state === "post")];
 }
 
@@ -66,7 +75,7 @@ export class FrozenOrder {
     return f;
   };
 
-  sort(games: BoardGame[]): BoardGame[] {
+  sort<G extends Orderable>(games: G[]): G[] {
     // Evaluate every game once per poll so pre-tip prices are recorded before freezing.
     const keys = new Map(games.map((g) => [g.eventTicker, this.priceOf(g)]));
     return finalsLast(sortGames(games, (g) => keys.get(g.eventTicker)!));

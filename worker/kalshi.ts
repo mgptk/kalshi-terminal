@@ -3,8 +3,26 @@ import { cached, type Env, etMidnightTs, fetchJson, HttpError, kalshiDateCode } 
 
 export const SERIES = "KXNCAAMBGAME";
 
+/** Tennis singles match-winner series and which tour each belongs to. */
+export const TENNIS_SERIES = {
+  KXATPMATCH: { tour: "atp", gender: "men" },
+  KXWTAMATCH: { tour: "wta", gender: "women" },
+  KXATPCHALLENGERMATCH: { tour: "challenger", gender: "men" },
+  KXWTACHALLENGERMATCH: { tour: "challenger", gender: "women" },
+  KXITFMATCH: { tour: "itf", gender: "men" },
+  KXITFWMATCH: { tour: "itf", gender: "women" },
+} as const;
+export type TennisSeries = keyof typeof TENNIS_SERIES;
+
+/** Every series this terminal trades (portfolio, orders and watchlist are limited to these). */
+export const TRADED_SERIES: string[] = [SERIES, ...Object.keys(TENNIS_SERIES)];
+
+/** "KXATPMATCH-26DEC10KOUKUM-KUM" -> "KXATPMATCH" */
+export const seriesOf = (ticker: string) => ticker.split("-")[0];
+export const isTradedTicker = (ticker: string) => TRADED_SERIES.includes(seriesOf(ticker)) && ticker.includes("-");
+
 // Public market data always comes from production so prices are real.
-const PROD_DATA = "https://api.elections.kalshi.com/trade-api/v2";
+export const PROD_DATA = "https://api.elections.kalshi.com/trade-api/v2";
 const TRADE_BASE: Record<string, string> = {
   prod: "https://external-api.kalshi.com/trade-api/v2",
   demo: "https://external-api.demo.kalshi.co/trade-api/v2",
@@ -269,7 +287,7 @@ export function getPortfolio(env: Env): Promise<Portfolio> {
       positionsValue,
       total: Math.round((cash + positionsValue) * 100) / 100,
       positions: (positions.market_positions ?? [])
-        .filter((p) => String(p.ticker).startsWith(SERIES))
+        .filter((p) => isTradedTicker(String(p.ticker)))
         .map((p) => {
           const contracts = Number(p.position_fp ?? p.position ?? 0);
           const exposure = Number(p.market_exposure_dollars ?? NaN);
@@ -278,7 +296,7 @@ export function getPortfolio(env: Env): Promise<Portfolio> {
         })
         .filter((p) => p.contracts !== 0),
       restingOrders: (orders.orders ?? [])
-        .filter((o) => String(o.ticker).startsWith(SERIES))
+        .filter((o) => isTradedTicker(String(o.ticker)))
         .map((o) => {
           const side = (o.outcome_side ?? (o.book_side === "ask" ? "no" : o.book_side === "bid" ? "yes" : o.side)) as "yes" | "no";
           const px = side === "no" ? o.no_price_dollars : o.yes_price_dollars;
@@ -310,7 +328,8 @@ export async function placeOrder(env: Env, req: OrderRequest) {
   if (!(req.dollars > 0)) throw new HttpError(400, "Enter an amount");
   if (cap > 0 && req.dollars > cap) throw new HttpError(400, `Order is over your $${cap} cap`);
   if (!(req.priceCents >= 1 && req.priceCents <= 99)) throw new HttpError(400, "Price must be 1–99¢");
-  if (!req.ticker.startsWith(SERIES + "-")) throw new HttpError(400, "Not a college basketball game market");
+  if (!isTradedTicker(req.ticker) || req.ticker.split("-").length !== 3)
+    throw new HttpError(400, "Not a college basketball game or tennis match market");
   const count = contractsFor(req.dollars, req.priceCents);
   if (count < 0.01) throw new HttpError(400, "Amount is too small for that price");
   const res = await kalshiAuthed<{

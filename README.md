@@ -1,6 +1,6 @@
 # CBB Terminal
 
-A phone-first terminal for trading Kalshi men's college basketball game-winner markets. It runs as one Cloudflare Worker, which serves both the API and the app.
+A phone-first terminal for trading Kalshi men's college basketball game-winner markets and tennis match-winner markets. It runs as one Cloudflare Worker, which serves both the API and the app. A **Basketball | Tennis** switch at the top changes boards. The portfolio, trade sheet, $ cap, watchlist and Access lock are shared, and the app remembers the last board you used.
 
 **What it shows for each of today's games (US Eastern date):**
 
@@ -10,6 +10,15 @@ A phone-first terminal for trading Kalshi men's college basketball game-winner m
 - Record, best win (beaten opponent with the best composite rank) and worst loss (opponent lost to with the worst composite rank; a loss to a non-D1 team counts as the worst)
 - Live: score, clock, rebounds, fouls (total and this half), FG%, 3PT, bonus / double-bonus indicator, score over the last 4:00 of game time, and a full box score
 - Portfolio: total value, positions value and free cash. Any game with a resting order shows it with a Cancel button.
+
+**What it shows for each of today's tennis matches** (starting today in US Eastern time, plus any match from last night that's still going):
+
+- Singles match-winner markets from Kalshi's ATP, WTA, ATP Challenger, WTA 125 and ITF (men's and women's) series
+- Start time, LIVE · Set N, or Suspended / Interrupted / Delayed / Final / Retired / Void
+- Flag, name, official ATP or WTA rank, UTR rating (pros only), Elo and season record
+- YES ask for each player (tap to trade), opening and closing prices, price chart
+- Live: set scores with tiebreak points, current game score, server, and when Kalshi has them aces, double faults, first-serve %, break points, points won and the last 10 points. A *Delayed data* tag shows when Kalshi marks the feed delayed.
+- Filters: Live / Upcoming / Watchlist / Active, plus a second row ATP / WTA / Challenger / ITF. The rows combine; tap a selected chip to clear it.
 
 **Trading:** buy YES with limit orders only, sized in dollars. Contracts are floored to Kalshi's 0.01 granularity. You can choose *Good until cancelled* or *Fill now or cancel*. Each order needs a second tap to confirm and is capped at `MAX_ORDER_DOLLARS`.
 
@@ -100,6 +109,24 @@ The **Workers Paid plan ($5/month) is recommended.** The free plan allows 10 ms 
 
 Schedules (`wrangler.jsonc`): every 5 minutes, opening/closing prices and any missing results days; daily at 11:00 UTC, rankings, team list and yesterday's results.
 
+### Tennis
+
+| Item | Source / rule |
+|---|---|
+| Matches | Kalshi milestones (`type=tennis_tournament_singles`), one call for all tours; exhibitions are skipped. The day comes from the scheduled start, not the ticker date. |
+| Markets | `KXATPMATCH`, `KXWTAMATCH`, `KXATPCHALLENGERMATCH`, `KXWTACHALLENGERMATCH`, `KXITFMATCH`, `KXITFWMATCH` |
+| Players, flags | Kalshi structured targets, cached in KV |
+| Live score and stats | Kalshi `live_data/batch` (public). ITF feeds often have scores but no stats; the stats grid hides then. |
+| ATP rank | ESPN rankings (top 150) |
+| WTA rank | WTA's own rankings API (about 1,500 deep), with ESPN's top 150 as a backup |
+| Rank outside those lists | The ATP/WTA rank on the player's UTR profile, labelled "via UTR" |
+| UTR | UTR player search (unofficial). Shown for pros only; looked up about 20 players every 5 minutes and re-checked weekly. |
+| Elo | Every Kalshi-settled singles match since June 2025 (all six series), backfilled from Kalshi's historical markets and updated every 5 minutes. Starts at 1500, K = 250 / (matches + 5)^0.4. Shown after 5 matches. |
+| Record | Wins and losses this calendar year from the same Kalshi results |
+| Opening / closing price | Same rules as basketball, with the scheduled start as the cut-off |
+
+The Elo backfill takes roughly an hour after the first deploy, since it reads a few pages of history every 5 minutes. Until then the Elo column shows "—".
+
 ## Development
 
 ```bash
@@ -121,8 +148,9 @@ npm run dev
 For local trading without Access, create `.dev.vars` with `DEV_ALLOW_NO_ACCESS=true` (local only; never set this in production). `test/devserver.ts` runs the same Worker code under Node, which helps where `wrangler dev` can't reach the network.
 
 ```
-worker/   API, Kalshi client + request signing, ESPN parsing, ranks, prices, Access check
-web/      Preact app (Vite), PWA manifest, service worker, icons
-shared/   Types shared by both
-test/     Tests, fixtures, Node dev server
+worker/          API, Kalshi client + request signing, ESPN parsing, ranks, prices, Access check
+worker/tennis/   Tennis matches, live scores, rankings + UTR, Elo
+web/             Preact app (Vite), PWA manifest, service worker, icons
+shared/          Types and ordering shared by Worker and app
+test/            Tests, fixtures, Node dev server
 ```

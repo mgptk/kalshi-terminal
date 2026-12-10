@@ -6,6 +6,12 @@ import { chart, updatePx } from "./prices.ts";
 import { backfillResults, getRanks, getTeams, importKenpom, refreshRanks, retryMissingRanks } from "./ranks.ts";
 import { clearCached, type Env, etDateKey, HttpError, json } from "./util.ts";
 import { setWatched } from "./watchlist.ts";
+import { buildTennisBoard, pxKey, tennisPxTargets, tennisToday } from "./tennis/board.ts";
+import { getTennisRanks, refreshTennisRanks, retryTennisRanks, updateUtr } from "./tennis/ranks.ts";
+import { eloStep } from "./tennis/elo.ts";
+import { TENNIS_SERIES } from "./kalshi.ts";
+
+const WATCHABLE = new RegExp(`^(KXNCAAMBGAME|${Object.keys(TENNIS_SERIES).join("|")})-[A-Z0-9]+$`);
 
 async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(req.url);
@@ -47,6 +53,20 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     return json(await chart(env, m[1], target, dateKey));
   }
 
+  if (method === "GET" && path === "/api/tennis/board") {
+    const board = await buildTennisBoard(env);
+    // First run after deploy: load rankings in the background.
+    if (!board.ranks.updated) ctx.waitUntil(tennisInitialLoad(env));
+    return json(board);
+  }
+
+  if (method === "GET" && (m = path.match(/^\/api\/tennis\/chart\/([A-Z0-9-]+)$/))) {
+    const dateKey = etDateKey();
+    const target = tennisPxTargets(await tennisToday(env, dateKey)).get(m[1]);
+    if (!target) throw new HttpError(404, "Match not found");
+    return json(await chart(env, m[1], target, pxKey(dateKey)));
+  }
+
   if (method === "GET" && path === "/api/portfolio") {
     await requireTrading(req, env);
     return json(await getPortfolio(env));
@@ -76,7 +96,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     await requireAccess(req, env);
     const body = (await req.json()) as { eventTicker?: string; on?: boolean };
     const t = String(body.eventTicker ?? "");
-    if (!/^KXNCAAMBGAME-[A-Z0-9]+$/.test(t)) throw new HttpError(400, "Not a game");
+    if (!WATCHABLE.test(t)) throw new HttpError(400, "Not a game or match");
     return json({ watchlist: await setWatched(env, t, !!body.on) });
   }
 
@@ -98,6 +118,12 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     return json({ sources: doc.sources, resultDatesRemaining: left });
   }
 
+  if (method === "POST" && path === "/api/tennis/refresh") {
+    await requireAccess(req, env);
+    const doc = await refreshTennisRanks(env);
+    return json({ sources: doc.sources });
+  }
+
   if (method === "GET" && path === "/api/ranks") {
     return json(await getRanks(env));
   }
@@ -109,6 +135,18 @@ async function requireTrading(req: Request, env: Env) {
   await requireAccess(req, env);
   const ts = tradingStatus(env);
   if (!ts.enabled) throw new HttpError(503, ts.reason ?? "Trading disabled", "trading_disabled");
+}
+
+let tennisLoadRunning = false;
+async function tennisInitialLoad(env: Env) {
+  if (tennisLoadRunning) return;
+  tennisLoadRunning = true;
+  try {
+    const doc = await getTennisRanks(env);
+    if (!doc.updated) await refreshTennisRanks(env);
+  } finally {
+    tennisLoadRunning = false;
+  }
 }
 
 let initialLoadRunning = false;
@@ -142,12 +180,34 @@ async function every5min(env: Env) {
   await step("results", () => backfillResults(env, 4));
   // Retry Torvik/BPI if either is missing or stale.
   await step("ranks", () => retryMissingRanks(env));
+
+  // Tennis: opening/closing prices, UTR lookups for today's players, rankings retry, Elo results.
+  let today: Awaited<ReturnType<typeof tennisToday>> | null = null;
+  await step("tennis prices", async () => {
+    today = await tennisToday(env, dateKey);
+    await updatePx(env, pxKey(dateKey), [...tennisPxTargets(today).values()]);
+  });
+  await step("tennis utr", async () => {
+    if (!today) return;
+    const players = [...today.players.values()];
+    await updateUtr(env, players, 20);
+  });
+  await step("tennis ranks", () => retryTennisRanks(env));
+  await step("tennis elo", async () => console.log(await eloStep(env, 6)));
 }
 
 async function daily(env: Env) {
-  await getTeams(env, true);
-  await refreshRanks(env);
-  await backfillResults(env, 6);
+  const step = async (name: string, fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+    } catch (e) {
+      console.error(`daily job: ${name} failed`, e);
+    }
+  };
+  await step("teams", () => getTeams(env, true));
+  await step("ranks", () => refreshRanks(env));
+  await step("results", () => backfillResults(env, 6));
+  await step("tennis ranks", () => refreshTennisRanks(env));
 }
 
 export default {

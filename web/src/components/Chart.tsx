@@ -14,6 +14,8 @@ export function PriceChart(props: {
   refreshKey: number;
   /** Game has started: show only from 15 minutes before tip-off. */
   started: boolean;
+  /** Chart API path; defaults to basketball's. */
+  path?: string;
 }) {
   const [data, setData] = useState<ChartData | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -21,7 +23,7 @@ export function PriceChart(props: {
   useEffect(() => {
     let alive = true;
     api
-      .chart(props.eventTicker)
+      .chart(props.eventTicker, props.path)
       .then((d) => alive && (setData(d), setErr(null)))
       .catch((e) => alive && setErr(e.message));
     return () => {
@@ -80,8 +82,8 @@ export function PriceChart(props: {
             {props.labels[i]}
           </span>
         ))}
-        {tipTs && tipTs < t1 && <span>┆ tip-off</span>}
-        <span style="margin-left:auto">{from ? "from 15 min before tip" : "since open"} · 0–100¢</span>
+        {tipTs && tipTs < t1 && <span>┆ {props.path ? "start" : "tip-off"}</span>}
+        <span style="margin-left:auto">{from ? `from 15 min before ${props.path ? "start" : "tip"}` : "since open"} · 0–100¢</span>
       </div>
     </div>
   );

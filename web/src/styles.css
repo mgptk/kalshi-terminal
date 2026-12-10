@@ -921,3 +921,114 @@ textarea.paste {
   color: var(--muted);
   margin: 6px 0 10px;
 }
+
+/* ---------- Sport switch ---------- */
+.sport-switch {
+  display: flex;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 2px;
+}
+.sport-switch button {
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--muted);
+}
+.sport-switch button.on {
+  background: var(--text);
+  color: var(--bg);
+}
+
+.amber {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+/* ---------- Tennis ---------- */
+.chips.tours {
+  margin-top: 6px;
+}
+.chips.tours .chip {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.card-head .where {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card-head .vol {
+  flex: none;
+}
+.tour-tag {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--card-2);
+  color: var(--muted);
+  vertical-align: 1px;
+}
+
+.logo.flag {
+  width: 24px;
+  height: 18px;
+  margin: 0 2px;
+  border-radius: 3px;
+  object-fit: cover;
+}
+
+.serve-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--amber);
+  align-self: center;
+}
+
+.sets {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.sets .set,
+.sets .pts {
+  min-width: 18px;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--muted);
+  position: relative;
+}
+.sets .set.won {
+  color: var(--text);
+}
+.sets .set sup {
+  font-size: 9px;
+  font-weight: 600;
+  position: absolute;
+  top: -4px;
+  right: -3px;
+}
+.sets .pts {
+  min-width: 24px;
+  margin-left: 3px;
+  padding: 1px 3px;
+  border-radius: 5px;
+  background: var(--card-2);
+  color: var(--green);
+  font-size: 14px;
+}
+
+.tennis-stats {
+  grid-template-columns: minmax(0, 1fr) repeat(5, auto);
+  column-gap: 10px;
+}

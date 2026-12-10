@@ -1,10 +1,8 @@
 import { useState } from "preact/hooks";
-import type { BoardGame, BoardTeam, LiveGame, PortfolioData } from "../../../shared/types.ts";
+import type { BoardGame, BoardTeam, LiveGame } from "../../../shared/types.ts";
 import { cents, compactNum, pct, rank, tipTime } from "../format.ts";
 import { PriceChart } from "./Chart.tsx";
-
-type Order = PortfolioData["restingOrders"][number];
-type Position = PortfolioData["positions"][number];
+import { ExpandButton, type Order, OrderPill, type Position, PositionLine, Star } from "./CardBits.tsx";
 
 export function GameCard(props: {
   game: BoardGame;
@@ -35,16 +33,7 @@ export function GameCard(props: {
         )}
         <span class="spacer" />
         <span class="num">{compactNum(game.volume)} vol</span>
-        <button
-          class={`star ${props.watched ? "on" : ""}`}
-          aria-label={props.watched ? "Remove from watchlist" : "Add to watchlist"}
-          aria-pressed={props.watched}
-          onClick={() => props.onToggleWatch(game)}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" stroke-width="1.8" stroke-linejoin="round">
-            <path d="M12 3.2l2.7 5.5 6.1.9-4.4 4.3 1 6.1L12 17.1 6.6 20l1-6.1L3.2 9.6l6.1-.9z" />
-          </svg>
-        </button>
+        <Star on={props.watched} onToggle={() => props.onToggleWatch(game)} />
       </div>
 
       {game.teams.map((t, i) => (
@@ -58,11 +47,11 @@ export function GameCard(props: {
       ))}
 
       {props.positions.map((p) => (
-        <PositionLine position={p} game={game} />
+        <PositionLine position={p} sides={game.teams} />
       ))}
 
       {props.orders.map((o) => (
-        <OrderPill order={o} game={game} onCancel={props.onCancel} />
+        <OrderPill order={o} sides={game.teams} onCancel={props.onCancel} />
       ))}
 
       {game.state !== "pre" && live && <LiveBlock game={game} live={live} onBox={() => props.onBox(game)} />}
@@ -162,18 +151,13 @@ export function GameCard(props: {
         </div>
       )}
 
-      <button
-        class="expand-btn"
-        aria-label={open ? "Hide details" : "Show details"}
+      <ExpandButton
+        open={open}
         onClick={() => {
           if (!open) setChartKey((k) => k + 1);
           setOpen(!open);
         }}
-      >
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-          <path d={open ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"} />
-        </svg>
-      </button>
+      />
     </div>
   );
 }
@@ -226,48 +210,6 @@ function TeamRow(props: { team: BoardTeam; other: BoardTeam; game: BoardGame; tr
         )}
       </div>
     </>
-  );
-}
-
-const fmtContracts = (n: number) => String(Math.round(Math.abs(n) * 100) / 100);
-
-/** "{contracts} for {team} @ {avg}¢" */
-function PositionLine(props: { position: Position; game: BoardGame }) {
-  const p = props.position;
-  const team = props.game.teams.find((t) => t.market?.ticker === p.ticker);
-  const name = team?.name ?? p.ticker.split("-").pop();
-  const avg = p.avgPriceCents === null ? "" : ` @ ${cents(p.avgPriceCents)}`;
-  return (
-    <div class="position-line num">
-      {p.contracts > 0 ? `${fmtContracts(p.contracts)} for ${name}${avg}` : `${fmtContracts(p.contracts)} NO on ${name}${avg}`}
-    </div>
-  );
-}
-
-function OrderPill(props: { order: Order; game: BoardGame; onCancel: (o: Order) => Promise<void> }) {
-  const [busy, setBusy] = useState(false);
-  const o = props.order;
-  const team = props.game.teams.find((t) => t.market?.ticker === o.ticker);
-  return (
-    <div class="order-pill num">
-      <span>
-        Open order: {team?.abbr ?? ""} {o.side.toUpperCase()} {o.remaining.toFixed(2).replace(/\.00$/, "")} @ {cents(o.priceCents)}
-        {o.filled > 0 ? ` (${o.filled} filled)` : ""}
-      </span>
-      <button
-        disabled={busy}
-        onClick={async () => {
-          setBusy(true);
-          try {
-            await props.onCancel(o);
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        {busy ? "…" : "Cancel"}
-      </button>
-    </div>
   );
 }
 
