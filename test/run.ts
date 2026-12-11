@@ -13,7 +13,7 @@ import { requireAccess } from "../worker/access.ts";
 import { FrozenOrder, sortGames, sortTennis, TennisOrder } from "../shared/order.ts";
 import { estimateStart, GAME_SEC, noteStarts } from "../worker/tennis/starts.ts";
 import { feeOptimizedDollars, maxOrderDollars } from "../shared/orderMath.ts";
-import { parseLive, parseMatches } from "../worker/tennis/kalshiTennis.ts";
+import { parseLive, parseMatches, parsePlayer } from "../worker/tennis/kalshiTennis.ts";
 import { inWindow, matchState } from "../worker/tennis/board.ts";
 import { buildRankList, lookupRank, nameScore, normName, officialRank, parseEspnRankings, parseWtaPage, pickUtrHit, betterUtr, parseUtrProfile, utrCandidates, UTR_MATCHER, utrDue, utrQueries } from "../worker/tennis/ranks.ts";
 import { computeElo, pairHalves, SEED_ELO, tierOf, windowCut } from "../worker/tennis/elo.ts";
@@ -496,6 +496,17 @@ test("tennis: UTR search hit picking", () => {
   // Both of UTR's profiles for this player are candidates, ranked pro first.
   assert.deepEqual(utrCandidates(ns["query: Maxime StHilaire"], max).slice(0, 2), [4666418, 4898522]);
   assert.deepEqual(betterUtr(found, null), found);
+
+  // Kalshi lists Silvana Fajardo's gender as "unknown"; it must not become "men" (which would
+  // filter out her female profiles). UTR has two exact-name profiles; both are page candidates.
+  const sf = parsePlayer({ id: "x", name: "Silvana Fajardo", details: { first_name: "Silvana", last_name: "Fajardo", gender: "unknown" } });
+  assert.equal(sf.gender, null);
+  assert.equal(parsePlayer({ id: "y", name: "A B", details: { gender: "male" } }).gender, "men");
+  assert.equal(parsePlayer({ id: "z", name: "C D", details: { gender: "women" } }).gender, "women");
+  const sfw = { name: "Silvana Fajardo", gender: "women" as const };
+  assert.ok(pickUtrHit(ns["Silvana Fajardo"], sfw));
+  assert.deepEqual(utrCandidates(ns["Silvana Fajardo"], sfw).sort(), [5460029, 5673492]);
+  assert.deepEqual(utrCandidates(ns["Silvana Fajardo"], { ...sfw, gender: "men" }), []);
 
   // Hidden rating: the public profile page shows the whole number ("8.xx").
   const page = readFileSync(new URL("./fixtures/utr_profile_hidden.html", import.meta.url), "utf8");
