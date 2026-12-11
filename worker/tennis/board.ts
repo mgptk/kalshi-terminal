@@ -145,7 +145,7 @@ export function utrOrder(t: TennisToday): PlayerInfo[] {
   for (const m of [...t.matches].sort((a, b) => rank(a) - rank(b)))
     for (const id of m.playerIds) {
       const p = t.players.get(id);
-      if (p && !out.has(id)) out.set(id, p);
+      if (p && !out.has(id)) out.set(id, { ...p, gender: m.gender }); // the series says men or women
     }
   return [...out.values()];
 }
@@ -179,7 +179,7 @@ export function buildPlayer(
   gender: "men" | "women",
 ): TennisPlayer {
   const name = info?.name ?? market?.yes_sub_title ?? "TBD";
-  const g = info?.gender ?? gender;
+  const g = gender; // from the series; Kalshi's player record can say "unknown"
   const off = officialRank(ranks, utr, { name, gender: g });
   const e = elo?.players[id];
   const year = new Date().getUTCFullYear();

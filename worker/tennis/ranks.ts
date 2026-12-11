@@ -200,7 +200,7 @@ export function getUtr(env: Env): Promise<UtrDoc> {
 }
 
 /** Bump when matching improves, so earlier misses are looked up again. */
-export const UTR_MATCHER = 4;
+export const UTR_MATCHER = 5;
 
 const isRated = (s: any) => typeof s.singlesUtr === "number" && s.singlesUtr > 0 && !/x/i.test(String(s.singlesUtrDisplay ?? ""));
 

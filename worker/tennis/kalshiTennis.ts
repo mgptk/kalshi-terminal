@@ -175,7 +175,8 @@ export function parsePlayer(t: any): PlayerInfo {
     abbr: String(d.abbreviation ?? ""),
     country: d.country_code ?? null,
     flag: d.image_url ?? null,
-    gender: g.startsWith("f") || g.startsWith("w") ? "women" : g ? "men" : null,
+    // Kalshi sometimes says "unknown"; the match's series (men's or women's tour) is authoritative.
+    gender: g.startsWith("f") || g.startsWith("w") ? "women" : g.startsWith("m") ? "men" : null,
     srId: t.source_ids?.source_3_id ?? t.source_id ?? null,
   };
 }
