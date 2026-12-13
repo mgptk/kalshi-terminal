@@ -33,9 +33,85 @@ export function nameKey(s: string): string {
     .replace(/([a-z])\1+/g, "$1");
 }
 
+/** Jaro-Winkler similarity (0..1): spelling closeness that weights a shared start. */
+export function jaroWinkler(a: string, b: string): number {
+  if (a === b) return 1;
+  if (!a.length || !b.length) return 0;
+  const range = Math.max(0, Math.floor(Math.max(a.length, b.length) / 2) - 1);
+  const aHit = new Array<boolean>(a.length).fill(false);
+  const bHit = new Array<boolean>(b.length).fill(false);
+  let m = 0;
+  for (let i = 0; i < a.length; i++) {
+    for (let j = Math.max(0, i - range); j < Math.min(b.length, i + range + 1); j++) {
+      if (bHit[j] || a[i] !== b[j]) continue;
+      aHit[i] = bHit[j] = true;
+      m++;
+      break;
+    }
+  }
+  if (!m) return 0;
+  let t = 0;
+  for (let i = 0, j = 0; i < a.length; i++) {
+    if (!aHit[i]) continue;
+    while (!bHit[j]) j++;
+    if (a[i] !== b[j++]) t++;
+  }
+  const jaro = (m / a.length + m / b.length + (m - t / 2) / m) / 3;
+  let l = 0;
+  while (l < 4 && l < a.length && l < b.length && a[l] === b[l]) l++;
+  return jaro + l * 0.1 * (1 - jaro);
+}
+
 /**
- * How well two names match: 3 = same words (any order, e.g. "Miyoshi Kenta"),
- * 2 = one is the other minus middle names or a second surname, 0 = no match.
+ * How two words compare: "exact"; "short" = one is a shortened form of the
+ * other, 3+ letters ("Abd" for "Abdul"); "spell" = a close spelling,
+ * Jaro-Winkler >= 0.9 ("Aleksandr" / "Alexandr", "Sergey" / "Sergei"); or null.
+ */
+type WordMatch = "exact" | "short" | "spell";
+function wordMatch(t: string, u: string): WordMatch | null {
+  if (t === u) return "exact";
+  if (Math.min(t.length, u.length) >= 3 && (t.startsWith(u) || u.startsWith(t))) return "short";
+  if (Math.min(t.length, u.length) >= 4 && jaroWinkler(t, u) >= 0.9) return "spell";
+  return null;
+}
+
+/**
+ * Pair every word of the shorter name with a different word of the longer one,
+ * closest pairs first. Each kind of looser pair needs exact words alongside it:
+ * a close spelling needs one ("Alexandr Vukic"), a shortened word two, since
+ * "Ana" for "Anabel" alone is too weak.
+ */
+function wordsAlign(short: string[], long: string[]): boolean {
+  const rank: Record<WordMatch, number> = { exact: 3, spell: 2, short: 1 };
+  const pairs: { i: number; j: number; k: WordMatch; s: number }[] = [];
+  short.forEach((t, i) =>
+    long.forEach((u, j) => {
+      const k = wordMatch(t, u);
+      if (k) pairs.push({ i, j, k, s: rank[k] + (k === "spell" ? jaroWinkler(t, u) - 1 : 0) });
+    }),
+  );
+  pairs.sort((p, q) => q.s - p.s);
+  const usedS = new Set<number>();
+  const usedL = new Set<number>();
+  const n: Record<WordMatch, number> = { exact: 0, spell: 0, short: 0 };
+  for (const p of pairs) {
+    if (usedS.has(p.i) || usedL.has(p.j)) continue;
+    usedS.add(p.i);
+    usedL.add(p.j);
+    n[p.k]++;
+  }
+  if (usedS.size !== short.length || !n.exact) return false;
+  return !n.short || n.exact >= 2;
+}
+
+/**
+ * How well two names match:
+ * 3 = same words (any order, e.g. "Miyoshi Kenta"),
+ * 2 = one is the other minus middle names or a second surname,
+ * 1 = every word pairs up allowing shortened words and close spellings
+ *     ("Imran Daniel Abd Hazli" for "Imran Daniel Abdul Hazli"),
+ * 0 = no match.
+ * Below 3, other evidence (nationality, a pro profile) should back the match up.
  */
 export function nameScore(a: string, b: string): number {
   const x = nameKey(a).split(" ").filter(Boolean);
@@ -50,6 +126,7 @@ export function nameScore(a: string, b: string): number {
   // Truncated words ("Rodr" for "Rodrigues"), only with 3+ words in common to avoid namesakes.
   const near = (t: string, u: string) => t === u || (Math.min(t.length, u.length) >= 4 && (t.startsWith(u) || u.startsWith(t)));
   if (short.length >= 3 && short.every((t) => long.some((u) => near(t, u)))) return 2;
+  if (short.length >= 2 && wordsAlign(short, long)) return 1;
   return 0;
 }
 
@@ -200,7 +277,42 @@ export function getUtr(env: Env): Promise<UtrDoc> {
 }
 
 /** Bump when matching improves, so earlier misses are looked up again. */
-export const UTR_MATCHER = 5;
+export const UTR_MATCHER = 6;
+
+// ---- Countries: Kalshi flags use ISO 3166 alpha-3 ("MYS"); UTR uses Olympic codes ("MAS") -----
+
+/** Olympic (IOC) codes that differ from ISO alpha-3 (from the country_converter dataset). */
+const IOC_TO_ISO3: Record<string, string> = {
+  ALG: "DZA", ANG: "AGO", ANT: "ATG", ARU: "ABW", ASA: "ASM", BAH: "BHS", BAN: "BGD", BAR: "BRB", BER: "BMU",
+  BHU: "BTN", BIZ: "BLZ", BOT: "BWA", BRN: "BHR", BRU: "BRN", BUL: "BGR", BUR: "BFA", CAM: "KHM", CAY: "CYM",
+  CGO: "COG", CHA: "TCD", CHI: "CHL", CRC: "CRI", CRO: "HRV", DEN: "DNK", ESA: "SLV", FIJ: "FJI", GAM: "GMB",
+  GBS: "GNB", GEQ: "GNQ", GER: "DEU", GRE: "GRC", GRN: "GRD", GUA: "GTM", GUI: "GIN", HAI: "HTI", HON: "HND",
+  INA: "IDN", IRI: "IRN", ISV: "VIR", IVB: "VGB", KOS: "XKX", KSA: "SAU", KUW: "KWT", LAT: "LVA", LBA: "LBY",
+  LES: "LSO", MAD: "MDG", MAS: "MYS", MAW: "MWI", MGL: "MNG", MON: "MCO", MRI: "MUS", MTN: "MRT", MYA: "MMR",
+  NCA: "NIC", NED: "NLD", NEP: "NPL", NGR: "NGA", NIG: "NER", OMA: "OMN", PAR: "PRY", PHI: "PHL", PLE: "PSE",
+  POR: "PRT", PUR: "PRI", RSA: "ZAF", SAM: "WSM", SEY: "SYC", SKN: "KNA", SLO: "SVN", SOL: "SLB", SRI: "LKA",
+  SUD: "SDN", SUI: "CHE", TAN: "TZA", TGA: "TON", TOG: "TGO", TPE: "TWN", UAE: "ARE", URU: "URY", VAN: "VUT",
+  VIE: "VNM", VIN: "VCT", ZAM: "ZMB", ZIM: "ZWE",
+};
+
+/** The player's country as ISO alpha-3, from Kalshi's flag image (FLAG_MYS) or a 3-letter code. "NEU" = neutral. */
+export function kalshiCountry(p: { country?: string | null; flag?: string | null }): string | null {
+  const f = p.flag?.match(/FLAG_([A-Z]{3})\b/);
+  if (f) return f[1];
+  return p.country && /^[A-Z]{3}$/.test(p.country) ? p.country : null;
+}
+
+/** A UTR profile's nationality as ISO alpha-3. */
+export function utrCountry(s: any): string | null {
+  const c = String(s?.nationality ?? "").toUpperCase();
+  return /^[A-Z]{3}$/.test(c) ? (IOC_TO_ISO3[c] ?? c) : null;
+}
+
+/** Same country; Kalshi lists Russian and Belarusian players as neutral. */
+export function sameCountry(kalshi: string | null, utr: string | null): boolean {
+  if (!kalshi || !utr) return false;
+  return kalshi === utr || (kalshi === "NEU" && (utr === "RUS" || utr === "BLR"));
+}
 
 const isRated = (s: any) => typeof s.singlesUtr === "number" && s.singlesUtr > 0 && !/x/i.test(String(s.singlesUtrDisplay ?? ""));
 
@@ -211,15 +323,31 @@ const isRated = (s: any) => typeof s.singlesUtr === "number" && s.singlesUtr > 0
  */
 const rankOf = (s: any, tour: string) => (s.thirdPartyRankings ?? []).find((r: any) => r.source === tour && r.type === "Singles" && r.rank > 0);
 
-/** Profiles in the search hits that match this player (name and gender), best first. */
-function utrPool(hits: any[], p: Pick<PlayerInfo, "name" | "gender">, minScore = 1): any[] {
+/** What we know about a Kalshi player when matching UTR profiles. */
+export type UtrPlayer = Pick<PlayerInfo, "name" | "gender"> & Partial<Pick<PlayerInfo, "country" | "flag">>;
+
+/**
+ * Profiles in the search hits that match this player (name and gender), best first.
+ * A match short of word for word (nameScore < 3) must be backed up: the same
+ * country, and a pro profile (rated, ranked or marked pro), as Kalshi lists pro events.
+ * Among matches, a same-country profile beats a namesake from elsewhere.
+ */
+function utrPool(hits: any[], p: UtrPlayer, minScore = 1): any[] {
   const g = p.gender === "women" ? "female" : p.gender === "men" ? "male" : null;
   const tour = p.gender === "women" ? "WTA" : "ATP";
-  const worth = (c: { s: any; score: number }) => (isRated(c.s) ? 100 : 0) + (rankOf(c.s, tour) ? 10 : 0) + (c.s.isPro ? 5 : 0) + c.score;
+  const home = kalshiCountry(p);
+  const pro = (s: any) => isRated(s) || !!rankOf(s, tour) || !!s.isPro;
+  const worth = (c: { s: any; score: number; same: boolean }) =>
+    (isRated(c.s) ? 100 : 0) + (rankOf(c.s, tour) ? 10 : 0) + (c.s.isPro ? 5 : 0) + (c.same ? 4 : 0) + c.score;
   return (hits ?? [])
     .map((h) => h.source ?? h)
-    .map((s) => ({ s, score: nameScore(p.name, s.displayName ?? `${s.firstName ?? ""} ${s.lastName ?? ""}`) }))
+    .map((s) => ({
+      s,
+      score: nameScore(p.name, s.displayName ?? `${s.firstName ?? ""} ${s.lastName ?? ""}`),
+      same: sameCountry(home, utrCountry(s)),
+    }))
     .filter((c) => c.score >= minScore && (!g || !c.s.gender || String(c.s.gender).toLowerCase() === g))
+    .filter((c) => c.score >= 3 || (c.same && pro(c.s)))
     .sort((a, b) => worth(b) - worth(a))
     .map((c) => c.s);
 }
@@ -227,15 +355,16 @@ function utrPool(hits: any[], p: Pick<PlayerInfo, "name" | "gender">, minScore =
 /**
  * UTR profile ids whose name matches this player word for word, best first
  * (UTR often has duplicate profiles of one player). Looser matches are left
- * out: common names have many namesakes.
+ * out: hidden-rating profiles are mostly amateurs, and common names
+ * ("Julia Silva") have many namesakes even within one country.
  */
-export function utrCandidates(hits: any[], p: Pick<PlayerInfo, "name" | "gender">): number[] {
+export function utrCandidates(hits: any[], p: UtrPlayer): number[] {
   return utrPool(hits, p, 3)
     .map((s) => Number(s.id))
     .filter((n) => Number.isFinite(n) && n > 0);
 }
 
-export function pickUtrHit(hits: any[], p: Pick<PlayerInfo, "name" | "gender">): UtrEntry | null {
+export function pickUtrHit(hits: any[], p: UtrPlayer): UtrEntry | null {
   const tour = p.gender === "women" ? "WTA" : "ATP";
   const s = utrPool(hits, p)[0];
   if (!s) return null;
