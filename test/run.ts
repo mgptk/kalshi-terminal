@@ -15,7 +15,7 @@ import { estimateStart, GAME_SEC, noteStarts } from "../worker/tennis/starts.ts"
 import { feeOptimizedDollars, maxOrderDollars } from "../shared/orderMath.ts";
 import { parseLive, parseMatches, parsePlayer } from "../worker/tennis/kalshiTennis.ts";
 import { inWindow, matchState } from "../worker/tennis/board.ts";
-import { buildRankList, lookupRank, nameScore, normName, officialRank, parseEspnRankings, parseWtaPage, pickUtrHit, betterUtr, parseUtrProfile, utrCandidates, UTR_MATCHER, utrDue, utrQueries } from "../worker/tennis/ranks.ts";
+import { buildRankList, lookupRank, nameScore, normName, officialRank, parseEspnRankings, parseWtaPage, pickUtrHit, betterUtr, parseUtrProfile, utrCandidates, UTR_MATCHER, utrDue, utrQueries, jaroWinkler, kalshiCountry, utrCountry, sameCountry } from "../worker/tennis/ranks.ts";
 import { computeElo, pairHalves, SEED_ELO, tierOf, windowCut } from "../worker/tennis/elo.ts";
 
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
@@ -517,6 +517,43 @@ test("tennis: UTR search hit picking", () => {
   assert.deepEqual(parseUtrProfile('{"singlesUtrDisplay":"2.xx"}'), { band: null, utr: null }); // too low for a pro event
   // A hidden-but-banded result beats a bare match.
   assert.equal(betterUtr({ utr: null, rank: null, checked: 0 }, { utr: null, rank: null, checked: 0, band: 8 })!.band, 8);
+});
+
+test("tennis: close-but-not-quite names, backed by country and a pro profile", () => {
+  assert.equal(jaroWinkler("martha", "marhta").toFixed(3), "0.961"); // textbook value
+  assert.equal(jaroWinkler("abc", "xyz"), 0);
+  // Shortened words need two exact words alongside; close spellings need one.
+  assert.equal(nameScore("Imran Daniel Abdul Hazli", "Imran Daniel Abd Hazli"), 1);
+  assert.equal(nameScore("Aleksandr Vukic", "Alexandr Vukic"), 1);
+  assert.equal(nameScore("Sergey Fomin", "Sergei Fomin"), 1);
+  assert.equal(nameScore("Ana Sanchez", "Anabel Sanchez"), 0);
+  assert.equal(nameScore("Max Purcell", "Maximilian Purcell"), 0);
+  assert.equal(nameScore("Karolina Pliskova", "Kristyna Pliskova"), 0);
+  assert.equal(nameScore("Silvana Fajardo", "Isabella Fajardo"), 0);
+
+  // Countries: Kalshi flags are ISO alpha-3, UTR uses Olympic codes.
+  assert.equal(kalshiCountry({ country: "MY", flag: "https://assets.kalshi.com/structured_targets/FLAG_MYS.webp" }), "MYS");
+  assert.equal(kalshiCountry({ country: "NZL", flag: null }), "NZL");
+  assert.equal(kalshiCountry({ country: "NZ", flag: null }), null);
+  assert.equal(utrCountry({ nationality: "MAS" }), "MYS");
+  assert.equal(utrCountry({ nationality: "GER" }), "DEU");
+  assert.equal(utrCountry({ nationality: "BRA" }), "BRA");
+  assert.ok(sameCountry("NEU", "RUS"));
+  assert.ok(!sameCountry("MYS", null));
+
+  // Real case: Kalshi "Imran Daniel Abdul Hazli" (Malaysia). The "Imran Hazli" search returns two
+  // unrated Malaysian profiles and his rated pro profile "Imran Daniel Abd Hazli".
+  const hits = fx("utr_search_namesakes.json")["query: Imran Hazli"];
+  const imran = { name: "Imran Daniel Abdul Hazli", gender: "men" as const, country: "MY", flag: "https://assets.kalshi.com/structured_targets/FLAG_MYS.webp" };
+  const got = pickUtrHit(hits, imran)!;
+  assert.equal(got.uid, 2742362);
+  assert.equal(got.utr, 12.74);
+  assert.equal(got.rank, 1739);
+  // The looser match needs the country: elsewhere, or unknown, it isn't taken.
+  assert.notEqual(pickUtrHit(hits, { ...imran, flag: "https://assets.kalshi.com/structured_targets/FLAG_IDN.webp" })?.uid, 2742362);
+  assert.notEqual(pickUtrHit(hits, { name: imran.name, gender: "men" })?.uid, 2742362);
+  // Hidden-rating pages are read only from word-for-word matches.
+  assert.deepEqual(utrCandidates(hits, imran), []);
 });
 
 test("tennis: name matching and UTR lookup scheduling", () => {
