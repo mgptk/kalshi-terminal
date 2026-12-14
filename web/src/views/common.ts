@@ -22,7 +22,8 @@ export interface ViewProps {
   tradingEnabled: boolean;
   watched: Set<string>;
   toggleWatch: (eventTicker: string) => void;
-  onBuy: (side: TradeSide, matchup: string) => void;
+  /** stream: false keeps the ticket's market off the live feed (interrupted tennis matches). */
+  onBuy: (side: TradeSide, matchup: string, stream?: boolean) => void;
   onCancel: (o: Order) => Promise<void>;
   onMeta: (m: BoardMeta) => void;
   positionsByEvent: Record<string, PortfolioData["positions"]>;

@@ -38,7 +38,7 @@ export function App() {
   const current = meta[sport];
   const [portfolio, setPortfolio] = useState<PortfolioData | null>(null);
   const [portfolioErr, setPortfolioErr] = useState<string | null>(null);
-  const [trade, setTrade] = useState<{ side: TradeSide; matchup: string } | null>(null);
+  const [trade, setTrade] = useState<{ side: TradeSide; matchup: string; stream: boolean } | null>(null);
   const [settings, setSettings] = useState(false);
 
   const tradingEnabled = !!current?.tradingEnabled;
@@ -54,7 +54,7 @@ export function App() {
   // Live feed: the view says which markets to follow; an open trade ticket's market is followed too.
   const [targets, setTargets] = useState<string[]>([]);
   const onFeedTargets = useCallback((t: string[]) => setTargets((prev) => (prev.join(",") === t.join(",") ? prev : t)), []);
-  const tradeTicker = trade?.side.market?.ticker;
+  const tradeTicker = trade?.stream ? trade.side.market?.ticker : undefined;
   const feedTargets = useMemo(
     () => (tradeTicker && !targets.includes(tradeTicker) ? [...targets, tradeTicker].sort() : targets),
     [targets, tradeTicker],
@@ -119,7 +119,7 @@ export function App() {
     tradingEnabled,
     watched,
     toggleWatch,
-    onBuy: (side: TradeSide, matchup: string) => setTrade({ side, matchup }),
+    onBuy: (side: TradeSide, matchup: string, stream = true) => setTrade({ side, matchup, stream }),
     onCancel,
     onMeta: (m: BoardMeta) => setMeta((prev) => ({ ...prev, [sport]: m })),
     positionsByEvent,

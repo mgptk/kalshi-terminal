@@ -72,8 +72,17 @@ export function TennisView(props: ViewProps) {
     return liveSides(f && f.at > boardAt ? { ...m, live: f.live } : m, props.livePrices);
   };
 
+  // Live includes interrupted matches (they sort below the ones in play).
   const statusOk = (m: TennisBoard["matches"][number], s: Status) =>
-    s === null ? true : s === "active" ? activeEvents.has(m.eventTicker) : s === "watch" ? watched.has(m.eventTicker) : m.state === s;
+    s === null
+      ? true
+      : s === "active"
+        ? activeEvents.has(m.eventTicker)
+        : s === "watch"
+          ? watched.has(m.eventTicker)
+          : s === "in"
+            ? m.state === "in" || m.state === "interrupted"
+            : m.state === s;
 
   // Each row's counts respect the other row's selection, so the numbers match what a tap would show.
   const counts = useMemo(() => {
@@ -140,7 +149,7 @@ export function TennisView(props: ViewProps) {
             watched={watched.has(m.eventTicker)}
             onToggleWatch={() => props.toggleWatch(m.eventTicker)}
             tradingEnabled={props.tradingEnabled}
-            onBuy={(p) => props.onBuy(p, `${m.teams[0].name} vs ${m.teams[1].name}`)}
+            onBuy={(p) => props.onBuy(p, `${m.teams[0].name} vs ${m.teams[1].name}`, m.state !== "interrupted")}
             onCancel={props.onCancel}
           />
         ))}

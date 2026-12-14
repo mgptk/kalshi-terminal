@@ -157,11 +157,14 @@ export function liveSides<T extends { teams: [S, S] }, S extends { market: Marke
 
 type Followable = { eventTicker: string; state: string; teams: [{ market: MarketQuote | null }, { market: MarketQuote | null }] };
 
-/** Games to follow closely: live ones on the watchlist, and unfinished ones you hold a position in. */
+/**
+ * Games to follow closely: live ones on the watchlist, and live or upcoming ones you hold a
+ * position in. Interrupted tennis matches aren't followed until play resumes.
+ */
 export function followedEvents(games: Followable[], watched: Set<string>, positionEvents: Set<string>): Set<string> {
   const out = new Set<string>();
   for (const g of games)
-    if ((g.state === "in" && watched.has(g.eventTicker)) || (g.state !== "post" && positionEvents.has(g.eventTicker))) out.add(g.eventTicker);
+    if ((g.state === "in" && watched.has(g.eventTicker)) || ((g.state === "in" || g.state === "pre") && positionEvents.has(g.eventTicker))) out.add(g.eventTicker);
   return out;
 }
 

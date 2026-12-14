@@ -41,7 +41,7 @@ export function TennisCard(props: {
   return (
     <div class="card">
       <div class="card-head">
-        {m.state === "in" ? (
+        {m.state === "in" || m.state === "interrupted" ? (
           <span class={m.detail.startsWith("Set") ? "live-dot" : "amber"}>
             {m.detail.startsWith("Set") ? `LIVE · ${m.detail}` : m.detail}
           </span>
