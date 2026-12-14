@@ -9,6 +9,10 @@ export interface Env {
   ACCESS_AUD: string;
   /** Local development only: lets trading work without Cloudflare Access. */
   DEV_ALLOW_NO_ACCESS?: string;
+  /** The live feed's Durable Object (one per account). */
+  FEED_DO?: DurableObjectNamespace;
+  /** "off" turns the live feed off; the app then only polls. */
+  LIVE_FEED?: string;
 }
 
 export function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -31,14 +35,15 @@ export class HttpError extends Error {
 // ---- Per-isolate memo cache -------------------------------------------------
 // The Cache API is a no-op on workers.dev, so short-lived caching lives in
 // module memory. With one user, requests mostly land on the same isolate.
-const memo = new Map<string, { exp: number; val: Promise<unknown> }>();
+const memo = new Map<string, { at: number; exp: number; val: Promise<unknown> }>();
 
 export function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T> {
   const now = Date.now();
   const hit = memo.get(key);
-  if (hit && hit.exp > now) return hit.val as Promise<T>;
+  // A caller asking for fresher data (shorter TTL) than the entry was stored with refetches.
+  if (hit && hit.exp > now && now - hit.at < ttlMs) return hit.val as Promise<T>;
   const val = fn();
-  memo.set(key, { exp: now + ttlMs, val });
+  memo.set(key, { at: now, exp: now + ttlMs, val });
   // Don't keep failures around.
   val.catch(() => {
     if (memo.get(key)?.val === val) memo.delete(key);

@@ -1032,3 +1032,30 @@ textarea.paste {
   grid-template-columns: minmax(0, 1fr) repeat(5, auto);
   column-gap: 10px;
 }
+
+/* ---------- Live feed ---------- */
+.stream-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blue);
+  box-shadow: 0 0 0 3px rgba(90, 169, 255, 0.18);
+  animation: stream-pulse 2s ease-in-out infinite;
+}
+.stream-dot.inline {
+  display: inline-block;
+  vertical-align: middle;
+  margin: 0 3px;
+  animation: none;
+}
+@keyframes stream-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stream-dot {
+    animation: none;
+  }
+}

@@ -1,5 +1,5 @@
 import { contractsFor } from "../shared/orderMath.ts";
-import { cached, type Env, etMidnightTs, fetchJson, HttpError, kalshiDateCode } from "./util.ts";
+import { cached, clearCached, type Env, etMidnightTs, fetchJson, HttpError, kalshiDateCode } from "./util.ts";
 
 export const SERIES = "KXNCAAMBGAME";
 
@@ -206,26 +206,37 @@ function b64(buf: ArrayBuffer): string {
   return btoa(s);
 }
 
+/** Kalshi's signed-request headers: the signature covers timestamp + method + path (no query). */
+export async function kalshiAuthHeaders(env: Env, method: string, pathname: string): Promise<Record<string, string>> {
+  const { key, alg } = await loadKey(env);
+  const ts = String(Date.now());
+  const msg = new TextEncoder().encode(ts + method + pathname);
+  const sig =
+    alg === "rsa"
+      ? await crypto.subtle.sign({ name: "RSA-PSS", saltLength: 32 }, key, msg)
+      : await crypto.subtle.sign({ name: "Ed25519" }, key, msg);
+  return {
+    "KALSHI-ACCESS-KEY": env.KALSHI_KEY_ID!,
+    "KALSHI-ACCESS-TIMESTAMP": ts,
+    "KALSHI-ACCESS-SIGNATURE": b64(sig),
+  };
+}
+
+/** Kalshi's WebSocket API. Market data is production's, so the feed runs only with production keys. */
+export const PROD_WS = "https://api.elections.kalshi.com/trade-api/ws/v2";
+
 export async function kalshiAuthed<T = any>(
   env: Env,
   method: "GET" | "POST" | "DELETE",
   path: string, // e.g. "/portfolio/balance?x=1"
   body?: unknown,
 ): Promise<T> {
-  const { key, alg } = await loadKey(env);
   const url = new URL(tradeBase(env) + path);
-  const ts = String(Date.now());
-  const msg = new TextEncoder().encode(ts + method + url.pathname);
-  const sig =
-    alg === "rsa"
-      ? await crypto.subtle.sign({ name: "RSA-PSS", saltLength: 32 }, key, msg)
-      : await crypto.subtle.sign({ name: "Ed25519" }, key, msg);
+  const auth = await kalshiAuthHeaders(env, method, url.pathname);
   const res = await fetch(url.toString(), {
     method,
     headers: {
-      "KALSHI-ACCESS-KEY": env.KALSHI_KEY_ID!,
-      "KALSHI-ACCESS-TIMESTAMP": ts,
-      "KALSHI-ACCESS-SIGNATURE": b64(sig),
+      ...auth,
       ...(body ? { "content-type": "application/json" } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
@@ -270,9 +281,18 @@ export interface RestingOrder {
   createdTime: string;
 }
 
-export function getPortfolio(env: Env): Promise<Portfolio> {
+let portfolioFetchedAt = 0;
+
+/**
+ * Balance, positions and resting orders. `fresh` (after a fill pushed by the live feed) skips
+ * the memo, but never more often than Kalshi's balance limit of 1 request per second allows.
+ */
+export function getPortfolio(env: Env, fresh = false): Promise<Portfolio> {
+  const key = `kalshi:portfolio:${env.KALSHI_ENV}`;
+  if (fresh && Date.now() - portfolioFetchedAt > 1200) clearCached(key);
   // Balance has its own 1 req/s limit; 2.5s memo keeps us well under it.
-  return cached(`kalshi:portfolio:${env.KALSHI_ENV}`, 2500, async () => {
+  return cached(key, 2500, async () => {
+    portfolioFetchedAt = Date.now();
     const [bal, orders, positions] = await Promise.all([
       kalshiAuthed<{ balance: number; portfolio_value: number; balance_dollars?: string }>(env, "GET", "/portfolio/balance"),
       kalshiAuthed<{ orders: any[] }>(env, "GET", "/portfolio/orders?status=resting&limit=200"),

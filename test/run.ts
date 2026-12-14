@@ -17,6 +17,9 @@ import { parseLive, parseMatches, parsePlayer } from "../worker/tennis/kalshiTen
 import { inWindow, matchState } from "../worker/tennis/board.ts";
 import { buildRankList, lookupRank, nameScore, normName, officialRank, parseEspnRankings, parseWtaPage, pickUtrHit, betterUtr, parseUtrProfile, utrCandidates, UTR_MATCHER, utrDue, utrQueries, jaroWinkler, kalshiCountry, utrCountry, sameCountry } from "../worker/tennis/ranks.ts";
 import { computeElo, pairHalves, SEED_ELO, tierOf, windowCut } from "../worker/tennis/elo.ts";
+import { dollarsToCents, FEED_MAX_TICKERS, parseSubscribe, priceFromKalshi } from "../shared/feed.ts";
+import { FeedHub, HEALTH_EVERY_MS, HEALTH_TIMEOUT_MS, IDLE_CLOSE_MS, type KalshiSocket } from "../worker/feedHub.ts";
+import { followedEvents, feedTickers, liveSides } from "../web/src/feed.ts";
 
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
 const tests: [string, () => void | Promise<void>][] = [];
@@ -675,6 +678,209 @@ test("tennis starts: first sighting in play, estimated back by games played, ear
   assert.deepEqual(d1, { A: now - GAME_SEC }); // B hasn't started
   const d2 = await noteStarts(env, new Map([["A", live("live", [[5, 5]])]]), sm, now + 3000);
   assert.equal(d2.A, now - GAME_SEC); // never moved later
+});
+
+// ---- Live feed ------------------------------------------------------------------
+
+test("feed: Kalshi ticker message -> price in cents; subscribe messages validated", () => {
+  assert.equal(dollarsToCents("0.4500"), 45);
+  assert.equal(dollarsToCents("0.0150"), 1.5);
+  assert.equal(dollarsToCents("0.0000"), 0);
+  assert.equal(dollarsToCents(undefined), null);
+  const p = priceFromKalshi({ market_ticker: "KXNCAAMBGAME-26DEC14DUKEUNC-DUKE", price_dollars: "0.4800", yes_bid_dollars: "0.4500", yes_ask_dollars: "0.5300", ts: 1669149841, ts_ms: 1669149841000 });
+  assert.deepEqual(p, { t: "px", k: "KXNCAAMBGAME-26DEC14DUKEUNC-DUKE", b: 45, a: 53, l: 48, ts: 1669149841000 });
+  assert.equal(priceFromKalshi({}), null);
+
+  const ok = (k: string) => k.startsWith("KX");
+  assert.deepEqual(parseSubscribe('{"t":"sub","tickers":["KXB-1","KXA-1","KXA-1","OTHER-1","bad ticker",7]}', ok), ["KXA-1", "KXB-1"]);
+  assert.deepEqual(parseSubscribe('{"t":"sub","tickers":[]}', ok), []);
+  assert.equal(parseSubscribe('{"t":"nope"}', ok), null);
+  assert.equal(parseSubscribe("not json", ok), null);
+  const many = JSON.stringify({ t: "sub", tickers: Array.from({ length: 300 }, (_, i) => `KXT-${i}`) });
+  assert.equal(parseSubscribe(many, ok)!.length, FEED_MAX_TICKERS);
+});
+
+/** A FeedHub with fake sockets and a fake clock. */
+function hubRig() {
+  let now = 1_000_000;
+  let timers: { at: number; fn: () => void; id: number }[] = [];
+  let tid = 0;
+  const kalshi: { sent: any[]; closed: boolean; answer: boolean; sock: KalshiSocket }[] = [];
+  let pending: { resolve: (s: KalshiSocket) => void; reject: (e: any) => void }[] = [];
+  const hub = new FeedHub({
+    connect: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
+    now: () => now,
+    setTimer: (fn, ms) => (timers.push({ at: now + ms, fn, id: ++tid }), tid),
+    clearTimer: (t) => (timers = timers.filter((x) => x.id !== t)),
+    allowed: (k) => k.startsWith("KX"),
+  });
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  const rig = {
+    hub,
+    kalshi,
+    /** Let the pending connect succeed with a fresh fake socket. */
+    async accept() {
+      const k = { sent: [] as any[], closed: false, answer: false, sock: null as any };
+      k.sock = {
+        send: (d: string) => {
+          const m = JSON.parse(d);
+          k.sent.push(m);
+          // A healthy Kalshi answers health checks.
+          if (k.answer && m.cmd === "list_subscriptions") queueMicrotask(() => hub.kalshiMessage(JSON.stringify({ id: m.id, type: "ok" }), k.sock));
+        },
+        close: () => void (k.closed = true),
+      };
+      kalshi.push(k);
+      pending.shift()!.resolve(k.sock);
+      await flush();
+      return k;
+    },
+    async refuse(msg: string) {
+      pending.shift()!.reject(new Error(msg));
+      await flush();
+    },
+    pendingConnects: () => pending.length,
+    client() {
+      const got: any[] = [];
+      const id = hub.addClient({ send: (d) => got.push(JSON.parse(d)), close: () => {} });
+      return { id, got, sub: (tickers: string[]) => hub.clientMessage(id, JSON.stringify({ t: "sub", tickers })) };
+    },
+    /** Advance the clock, firing due timers in order. */
+    async advance(ms: number) {
+      const end = now + ms;
+      for (;;) {
+        const due = timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
+        if (!due) break;
+        timers = timers.filter((t) => t !== due);
+        now = due.at;
+        due.fn();
+        await flush();
+      }
+      now = end;
+    },
+  };
+  return rig;
+}
+const tick = (k: string, bid: string, ts: number) => JSON.stringify({ type: "ticker", sid: 3, msg: { market_ticker: k, yes_bid_dollars: bid, yes_ask_dollars: "0.6000", price_dollars: "0.5500", ts_ms: ts } });
+
+test("feed hub: one Kalshi subscription for every device's markets, never empty", async () => {
+  const r = hubRig();
+  const a = r.client();
+  assert.deepEqual(a.got[0], { t: "status", kalshi: "connecting" });
+  a.sub(["KXA-1", "KXB-1"]);
+  const k = await r.accept();
+  assert.deepEqual(a.got.at(-1), { t: "status", kalshi: "live" });
+  // Fills and positions for the account, then prices for the wanted markets.
+  assert.deepEqual(k.sent.map((m) => [m.cmd, m.params?.channels?.[0], m.params?.market_tickers]), [
+    ["subscribe", "fill", undefined],
+    ["subscribe", "market_positions", undefined],
+    ["subscribe", "ticker", ["KXA-1", "KXB-1"]],
+  ]);
+  const subId = k.sent[2].id;
+
+  // Changes while the subscribe is in flight wait for its answer.
+  const b = r.client();
+  b.sub(["KXB-1", "KXC-1"]);
+  assert.equal(k.sent.length, 3);
+  r.hub.kalshiMessage(JSON.stringify({ id: subId, type: "subscribed", msg: { channel: "ticker", sid: 3 } }));
+  assert.deepEqual(k.sent.at(-1), { id: k.sent.at(-1).id, cmd: "update_subscription", params: { sids: [3], market_tickers: ["KXC-1"], action: "add_markets" } });
+
+  // Prices go only to devices that asked, newest first wins.
+  r.hub.kalshiMessage(tick("KXA-1", "0.5000", 10));
+  r.hub.kalshiMessage(tick("KXA-1", "0.4000", 5)); // older: dropped
+  r.hub.kalshiMessage(tick("KXZ-1", "0.4000", 11)); // not subscribed: dropped
+  assert.deepEqual(a.got.filter((m) => m.t === "px").map((m) => [m.k, m.b]), [["KXA-1", 50]]);
+  assert.equal(b.got.filter((m) => m.t === "px").length, 0);
+
+  // A device that (re)subscribes gets the latest cached prices at once.
+  const c = r.client();
+  c.sub(["KXA-1"]);
+  assert.deepEqual(c.got.filter((m) => m.t === "px").map((m) => m.b), [50]);
+  r.hub.removeClient(c.id);
+
+  // Dropping a market: removed after any adds.
+  a.sub(["KXB-1"]);
+  assert.deepEqual(k.sent.at(-1).params, { sids: [3], market_tickers: ["KXA-1"], action: "delete_markets" });
+
+  // Fills and position changes reach every device (untraded markets ignored).
+  r.hub.kalshiMessage(JSON.stringify({ type: "fill", sid: 1, msg: { market_ticker: "KXB-1" } }));
+  r.hub.kalshiMessage(JSON.stringify({ type: "market_positions", sid: 2, msg: { market_ticker: "OTHER-1" } }));
+  assert.deepEqual(a.got.at(-1), { t: "pf", k: "KXB-1" });
+  assert.deepEqual(b.got.at(-1), { t: "pf", k: "KXB-1" });
+
+  // Nobody wants prices: unsubscribe (an empty filter would mean every market).
+  a.sub([]);
+  b.sub([]);
+  assert.deepEqual(k.sent.at(-1), { id: k.sent.at(-1).id, cmd: "unsubscribe", params: { sids: [3] } });
+  const n = k.sent.length;
+  a.sub(["KXD-1"]);
+  assert.equal(k.sent.length, n + 1);
+  assert.deepEqual(k.sent.at(-1).params, { channels: ["ticker"], market_tickers: ["KXD-1"] });
+});
+
+test("feed hub: reconnects with backoff, health check, closes 60s after the last device", async () => {
+  const r = hubRig();
+  const a = r.client();
+  a.sub(["KXA-1"]);
+  await r.refuse("Kalshi refused the connection (401)");
+  assert.equal(r.hub.kalshiState, "down");
+  assert.match(a.got.at(-1).error, /401/);
+  await r.advance(999);
+  assert.equal(r.pendingConnects(), 0);
+  await r.advance(1);
+  assert.equal(r.pendingConnects(), 1); // retried after 1s
+  const k1 = await r.accept();
+  assert.equal(r.hub.kalshiState, "live");
+  r.hub.kalshiMessage(JSON.stringify({ id: k1.sent[2].id, type: "subscribed", msg: { channel: "ticker", sid: 9 } }), k1.sock);
+  r.hub.kalshiMessage(tick("KXA-1", "0.5000", 10), k1.sock);
+
+  // Quiet for 30s: ask Kalshi something; no answer in 10s means the connection is dead.
+  await r.advance(HEALTH_EVERY_MS);
+  assert.equal(k1.sent.at(-1).cmd, "list_subscriptions");
+  await r.advance(HEALTH_TIMEOUT_MS);
+  assert.ok(k1.closed);
+  assert.equal(r.hub.kalshiState, "down");
+  assert.equal(a.got.at(-1).error, "no answer from Kalshi");
+  // Its late close event doesn't disturb the replacement.
+  await r.advance(1000);
+  const k2 = await r.accept();
+  r.hub.kalshiClosed("closed (4000)", k1.sock);
+  assert.equal(r.hub.kalshiState, "live");
+  assert.deepEqual(k2.sent[2].params, { channels: ["ticker"], market_tickers: ["KXA-1"] });
+  // An answered health check keeps it open.
+  await r.advance(HEALTH_EVERY_MS);
+  r.hub.kalshiMessage(JSON.stringify({ id: k2.sent.at(-1).id, type: "ok" }), k2.sock);
+  await r.advance(HEALTH_TIMEOUT_MS);
+  assert.ok(!k2.closed);
+
+  // Last device leaves: the Kalshi socket stays for a minute in case it comes back, then closes.
+  k2.answer = true;
+  r.hub.removeClient(a.id);
+  await r.advance(IDLE_CLOSE_MS - 1);
+  assert.ok(!k2.closed);
+  const b = r.client();
+  await r.advance(IDLE_CLOSE_MS);
+  assert.ok(!k2.closed);
+  r.hub.removeClient(b.id);
+  await r.advance(IDLE_CLOSE_MS);
+  assert.ok(k2.closed);
+  assert.equal(r.hub.kalshiState, "idle");
+});
+
+test("feed app: followed games and their markets; streamed prices overlay the board's", () => {
+  const q = (ticker: string, yesAsk: number) => ({ ticker, yesAsk, yesBid: yesAsk - 2, last: yesAsk - 1, status: "active", result: "" });
+  const g = (ev: string, state: string) => ({ eventTicker: ev, state, teams: [{ market: q(`${ev}-A`, 40) }, { market: q(`${ev}-B`, 62) }] as [any, any] });
+  const games = [g("E1", "in"), g("E2", "pre"), g("E3", "in"), g("E4", "post"), g("E5", "pre")];
+  const followed = followedEvents(games, new Set(["E1", "E2", "E4"]), new Set(["E3", "E4", "E5"]));
+  // E1 live+watched; E2 watched but not live; E3 live position; E4 finished; E5 upcoming position.
+  assert.deepEqual([...followed].sort(), ["E1", "E3", "E5"]);
+  assert.deepEqual(feedTickers(games, followed), ["E1-A", "E1-B", "E3-A", "E3-B", "E5-A", "E5-B"]);
+
+  const px = { "E1-A": { t: "px" as const, k: "E1-A", b: 44, a: 45, l: null, ts: 1 } };
+  const shown = liveSides(games[0], px);
+  assert.deepEqual(shown.teams[0].market, { ticker: "E1-A", yesAsk: 45, yesBid: 44, last: 39, status: "active", result: "" });
+  assert.equal(shown.teams[1].market, games[0].teams[1].market);
+  assert.equal(liveSides(games[1], px), games[1]); // nothing streamed: same object
 });
 
 let failed = 0;

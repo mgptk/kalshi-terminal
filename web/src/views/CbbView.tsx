@@ -6,11 +6,13 @@ import { FrozenOrder } from "../../../shared/order.ts";
 import { GameCard } from "../components/GameCard.tsx";
 import { BoxScoreSheet } from "../components/BoxScoreSheet.tsx";
 import { SettingsSheet } from "../components/SettingsSheet.tsx";
-import { updatedLabel, usePoll, type ViewProps } from "./common.ts";
+import { FAST_MS, updatedLabel, usePoll, type ViewProps } from "./common.ts";
+import { isStreaming, liveSides, useFollowed } from "../feed.ts";
 
 /** null = no chip selected = all games. */
 type Filter = "in" | "pre" | "watch" | "active" | null;
 
+const NONE: Board["games"] = [];
 const BOARD_MS = 5000;
 const LIVE_MS = 8000;
 
@@ -33,25 +35,42 @@ export function CbbView(props: ViewProps) {
     if (board) props.onMeta(board);
   }, [board]);
 
+  // Followed games: live and on the watchlist, or with a position. Their prices stream
+  // (when the live feed is on) and their scores refresh every 3s instead of 8s.
+  const followed = useFollowed(board?.games ?? NONE, watched, props.positionsByEvent, props.onFeedTargets);
+  const fastIds = useMemo(
+    () => (board?.games ?? []).filter((g) => g.espnId && g.state === "in" && followed.has(g.eventTicker)).map((g) => g.espnId!).slice(0, 12),
+    [board, followed],
+  );
+  const fastSet = new Set(fastIds);
+
   // Live box stats (fouls, bonus, run) for games in progress — plus finals once.
   const liveIds = useMemo(
-    () => (board?.games ?? []).filter((g) => g.espnId && (g.state === "in" || (g.state === "post" && !live[g.espnId!]))).map((g) => g.espnId!),
-    [board],
+    () =>
+      (board?.games ?? [])
+        .filter((g) => g.espnId && !fastSet.has(g.espnId) && (g.state === "in" || (g.state === "post" && !live[g.espnId!])))
+        .map((g) => g.espnId!),
+    [board, fastIds.join(",")],
   );
-  const liveKey = liveIds.join(",");
+  const mergeLive = (r: { games: LiveGame[] }) => setLive((prev) => ({ ...prev, ...Object.fromEntries(r.games.map((g) => [g.id, g])) }));
   usePoll(
     () => {
       if (!liveIds.length) return;
-      const chunks: string[][] = [];
-      for (let i = 0; i < liveIds.length; i += 40) chunks.push(liveIds.slice(i, i + 40));
-      for (const c of chunks)
+      for (let i = 0; i < liveIds.length; i += 40)
         api
-          .live(c)
-          .then((r) => setLive((prev) => ({ ...prev, ...Object.fromEntries(r.games.map((g) => [g.id, g])) })))
+          .live(liveIds.slice(i, i + 40))
+          .then(mergeLive)
           .catch(() => {});
     },
     LIVE_MS,
-    [liveKey],
+    [liveIds.join(",")],
+  );
+  usePoll(
+    () => {
+      if (fastIds.length) api.live(fastIds, true).then(mergeLive).catch(() => {});
+    },
+    FAST_MS,
+    [fastIds.join(",")],
   );
 
   const counts = useMemo(() => {
@@ -122,7 +141,8 @@ export function CbbView(props: ViewProps) {
         {games.map((g) => (
           <GameCard
             key={g.eventTicker}
-            game={g}
+            game={liveSides(g, props.livePrices)}
+            streaming={isStreaming(g, props.livePrices)}
             live={g.espnId ? live[g.espnId] : undefined}
             orders={props.ordersByEvent[g.eventTicker] ?? []}
             positions={props.positionsByEvent[g.eventTicker] ?? []}
@@ -144,7 +164,7 @@ export function CbbView(props: ViewProps) {
       )}
 
       {boxBoardGame && <BoxScoreSheet game={boxBoardGame} onClose={() => setBoxGame(null)} />}
-      {props.settingsOpen && board && <SettingsSheet board={board} onClose={props.onCloseSettings} onChanged={loadBoard} />}
+      {props.settingsOpen && board && <SettingsSheet board={board} feed={props.feed} onClose={props.onCloseSettings} onChanged={loadBoard} />}
     </>
   );
 }

@@ -26,6 +26,8 @@ export function TennisCard(props: {
   tradingEnabled: boolean;
   onBuy: (p: TennisPlayer) => void;
   onCancel: (order: Order) => Promise<void>;
+  /** Prices are streaming for this match. */
+  streaming?: boolean;
 }) {
   const { match: m } = props;
   const [open, setOpen] = useState(false);
@@ -54,6 +56,7 @@ export function TennisCard(props: {
         <span class="where">
           <span class="tour-tag">{TOUR_LABEL[m.tour]}</span> {where}
         </span>
+{props.streaming && <span class="stream-dot" title="Prices streaming live" aria-label="Prices streaming live" />}
         <span class="num vol">{compactNum(m.volume)} vol</span>
         <Star on={props.watched} onToggle={props.onToggleWatch} />
       </div>

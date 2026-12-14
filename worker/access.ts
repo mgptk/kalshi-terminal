@@ -15,6 +15,16 @@ export function tradingStatus(env: Env): { enabled: boolean; reason?: string } {
   return { enabled: true };
 }
 
+/** The live price/position feed needs trading set up, production keys and the Durable Object. */
+export function feedStatus(env: Env): { enabled: boolean; reason?: string } {
+  const ts = tradingStatus(env);
+  if (!ts.enabled) return ts;
+  if ((env.LIVE_FEED ?? "").toLowerCase() === "off") return { enabled: false, reason: "Live feed turned off (LIVE_FEED)" };
+  if (env.KALSHI_ENV !== "prod") return { enabled: false, reason: "Live feed needs production Kalshi keys" };
+  if (!env.FEED_DO) return { enabled: false, reason: "Live feed not deployed" };
+  return { enabled: true };
+}
+
 function teamOrigin(env: Env): string {
   const d = env.ACCESS_TEAM_DOMAIN.replace(/^https?:\/\//, "").replace(/\/+$/, "");
   return `https://${d.includes(".") ? d : `${d}.cloudflareaccess.com`}`;

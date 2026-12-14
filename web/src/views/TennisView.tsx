@@ -1,11 +1,12 @@
 // Tennis board: status chips + tour chips (they combine), match cards, settings.
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { TennisBoard, TennisTour } from "../../../shared/types.ts";
+import type { TennisBoard, TennisLive, TennisMatch, TennisTour } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { TennisOrder } from "../../../shared/order.ts";
 import { TennisCard } from "../components/TennisCard.tsx";
 import { TennisSettingsSheet } from "../components/TennisSettingsSheet.tsx";
-import { updatedLabel, usePoll, type ViewProps } from "./common.ts";
+import { FAST_MS, updatedLabel, usePoll, type ViewProps } from "./common.ts";
+import { isStreaming, liveSides, useFollowed } from "../feed.ts";
 
 type Status = "in" | "pre" | "watch" | "active" | null;
 const STATUS: [Exclude<Status, null>, string][] = [
@@ -21,6 +22,7 @@ const TOURS: [TennisTour, string][] = [
   ["itf", "ITF"],
 ];
 
+const NONE: TennisMatch[] = [];
 const BOARD_MS = 5000;
 
 export function TennisView(props: ViewProps) {
@@ -40,6 +42,35 @@ export function TennisView(props: ViewProps) {
   useEffect(() => {
     if (board) props.onMeta(board);
   }, [board]);
+
+  // Followed matches: live and on the watchlist, or with a position. Their prices stream
+  // (when the live feed is on) and their scores refresh every 3s on top of the 5s board.
+  const followed = useFollowed(board?.matches ?? NONE, watched, props.positionsByEvent, props.onFeedTargets);
+  const fastIds = useMemo(
+    () => (board?.matches ?? []).filter((m) => m.state === "in" && followed.has(m.eventTicker)).map((m) => m.milestoneId).slice(0, 12),
+    [board, followed],
+  );
+  const [fast, setFast] = useState<Record<string, { live: TennisLive; at: number }>>({});
+  usePoll(
+    () => {
+      if (!fastIds.length) return;
+      api
+        .tennisLive(fastIds)
+        .then((r) => {
+          const at = Date.parse(r.updated);
+          setFast((prev) => ({ ...prev, ...Object.fromEntries(r.live.map((l) => [l.milestoneId, { live: l, at }])) }));
+        })
+        .catch(() => {});
+    },
+    FAST_MS,
+    [fastIds.join(",")],
+  );
+  /** Newer scores and streamed prices on top of the board's. */
+  const boardAt = board ? Date.parse(board.updated) : 0;
+  const withFresh = (m: TennisMatch) => {
+    const f = fast[m.milestoneId];
+    return liveSides(f && f.at > boardAt ? { ...m, live: f.live } : m, props.livePrices);
+  };
 
   const statusOk = (m: TennisBoard["matches"][number], s: Status) =>
     s === null ? true : s === "active" ? activeEvents.has(m.eventTicker) : s === "watch" ? watched.has(m.eventTicker) : m.state === s;
@@ -102,7 +133,8 @@ export function TennisView(props: ViewProps) {
         {matches.map((m) => (
           <TennisCard
             key={m.eventTicker}
-            match={m}
+            match={withFresh(m)}
+            streaming={isStreaming(m, props.livePrices)}
             orders={props.ordersByEvent[m.eventTicker] ?? []}
             positions={props.positionsByEvent[m.eventTicker] ?? []}
             watched={watched.has(m.eventTicker)}
@@ -121,7 +153,7 @@ export function TennisView(props: ViewProps) {
         </div>
       )}
 
-      {props.settingsOpen && board && <TennisSettingsSheet board={board} onClose={props.onCloseSettings} onChanged={loadBoard} />}
+      {props.settingsOpen && board && <TennisSettingsSheet board={board} feed={props.feed} onClose={props.onCloseSettings} onChanged={loadBoard} />}
     </>
   );
 }

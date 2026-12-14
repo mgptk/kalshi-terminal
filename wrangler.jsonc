@@ -13,6 +13,10 @@
   // Wrangler creates the namespace on first deploy. If yours doesn't, run
   // `npx wrangler kv namespace create KV` and paste the id here.
   "kv_namespaces": [{ "binding": "KV" }],
+  // Live feed: one Durable Object holds a signed WebSocket to Kalshi and streams prices and
+  // fills to the app while it's open. Set LIVE_FEED to "off" to turn it off (the app then polls).
+  "durable_objects": { "bindings": [{ "name": "FEED_DO", "class_name": "Feed" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Feed"] }],
   "triggers": {
     // every 5 min: opening/closing prices for today's games
     // 11:00 UTC daily: rankings + yesterday's results
@@ -24,6 +28,8 @@
     "KALSHI_ENV": "prod",
     // Hard cap on a single order, in dollars.
     "MAX_ORDER_DOLLARS": "1000",
+    // "off" turns off the live price/position feed (WebSocket); the app keeps polling.
+    "LIVE_FEED": "on",
     // Cloudflare Access (see README). Leave empty until Access is set up;
     // trading stays disabled until both are filled in.
     "ACCESS_TEAM_DOMAIN": "autumn-brook-6d16.cloudflareaccess.com",

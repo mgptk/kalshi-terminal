@@ -93,6 +93,21 @@ Market prices always come from production. `KALSHI_ENV` only decides where order
 
 The **Workers Paid plan ($5/month) is recommended.** The free plan allows 10 ms of CPU per request, and parsing ESPN's full-day scoreboard (~1 MB) and the season results backfill can go over that. Expect occasional errors on the free plan.
 
+## Live feed and refresh rates
+
+Games you follow closely get faster data: **live games on your watchlist, and unfinished games you hold a position in** (basketball and tennis). An open trade ticket's market is included too.
+
+- **Prices stream.** The app opens a WebSocket to `/api/feed`. A Durable Object (`Feed`, in `worker/feed.ts`) keeps one signed WebSocket to Kalshi for all your devices. It subscribes to `ticker` for the followed markets only, plus your account's `fill` and `market_positions`. Kalshi pushes a market's prices at most once a second when they change, and those prices replace the polled ones on the cards and in the trade ticket. A blue ● marks a streaming card.
+- **Fills update the portfolio at once.** A fill or position change triggers a portfolio reload that skips the server's short cache, then a second reload a couple of seconds later in case Kalshi's REST view trails.
+- **Scores refresh every 3 s** for followed live games (ESPN for basketball, Kalshi live data for tennis), with a 2.5 s server cache, instead of 8 s / 5 s.
+- Everything else polls as before: board every 5 s, basketball live stats every 8 s, portfolio every 10 s.
+
+**When the feed runs.** It needs trading enabled (keys and Access) and `KALSHI_ENV` set to `prod`. It connects only while the app is open, visible and following something, and drops 15 s after the last followed game ends. The Durable Object closes Kalshi's socket a minute after the last device leaves. If Kalshi's connection drops, or goes 40 s without answering a check, it reconnects with backoff (1 s → 30 s). Meanwhile the cards fall back to the polled prices. Settings → Trading shows the feed's state, the number of markets followed and the last tick.
+
+**Kill switch:** set `"LIVE_FEED": "off"` in `wrangler.jsonc` and redeploy. Polling carries on as before.
+
+**Cost:** the Durable Object is billed for the time it holds sockets: 4 hours a day with the app open is about 1,850 GB-s a day (128 MB × 14,400 s), or about 55,000 a month against the paid plan's 400,000 included. Pushed messages are free, and the subscription messages count 1/20 of a request each. The 3 s score poll covers all followed games in one request, so it adds about 1,200 Worker requests an hour per sport while something is followed.
+
 ## How the numbers are computed
 
 | Item | Source / rule |
@@ -150,7 +165,8 @@ npm run dev
 For local trading without Access, create `.dev.vars` with `DEV_ALLOW_NO_ACCESS=true` (local only; never set this in production). `test/devserver.ts` runs the same Worker code under Node, which helps where `wrangler dev` can't reach the network.
 
 ```
-worker/          API, Kalshi client + request signing, ESPN parsing, ranks, prices, Access check
+worker/          API, Kalshi client + request signing, ESPN parsing, ranks, prices, Access check,
+                 live feed (feed.ts = Durable Object, feedHub.ts = its logic)
 worker/tennis/   Tennis matches, live scores, rankings + UTR, Elo
 web/             Preact app (Vite), PWA manifest, service worker, icons
 shared/          Types and ordering shared by Worker and app

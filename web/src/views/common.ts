@@ -1,7 +1,9 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import type { PortfolioData, TradeSide } from "../../../shared/types.ts";
+import type { FeedPrice } from "../../../shared/feed.ts";
 import type { Order } from "../components/CardBits.tsx";
+import type { FeedInfo } from "../feed.ts";
 
 /** What each sport's board tells the app shell. */
 export interface BoardMeta {
@@ -11,6 +13,7 @@ export interface BoardMeta {
   tradingDisabledReason?: string;
   maxOrderDollars: number;
   watchlist: string[];
+  feedEnabled: boolean;
 }
 
 /** What the app shell gives each sport's view. */
@@ -29,7 +32,17 @@ export interface ViewProps {
   notices: ComponentChildren;
   settingsOpen: boolean;
   onCloseSettings: () => void;
+  /** Streamed prices by market ticker (empty unless the live feed is up). */
+  livePrices: Record<string, FeedPrice>;
+  /** Live feed state, for Settings. */
+  feed: FeedInfo;
+  feedEnabled: boolean;
+  /** The view reports which markets to stream (see feedTickers). */
+  onFeedTargets: (tickers: string[]) => void;
 }
+
+/** How often to refresh scores for followed games (live and watched, or with a position). */
+export const FAST_MS = 3000;
 
 export const eventOf = (ticker: string) => ticker.split("-").slice(0, 2).join("-");
 
