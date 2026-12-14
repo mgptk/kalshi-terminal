@@ -208,22 +208,6 @@ textarea {
   display: flex;
   gap: 6px;
   margin-top: 8px;
-  /* Scrolls sideways if the chips don't fit (tennis with Interrupted showing). */
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.chips::-webkit-scrollbar {
-  display: none;
-}
-.chips.tight {
-  gap: 4px;
-}
-.chips.tight .chip {
-  font-size: 12px;
-  padding: 6px;
-}
-.chips.tight .chip .count {
-  margin-left: 2px;
 }
 .chip {
   flex: 1 1 auto;

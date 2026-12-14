@@ -8,10 +8,9 @@ import { TennisSettingsSheet } from "../components/TennisSettingsSheet.tsx";
 import { FAST_MS, updatedLabel, usePoll, type ViewProps } from "./common.ts";
 import { isStreaming, liveSides, useFollowed } from "../feed.ts";
 
-type Status = "in" | "interrupted" | "pre" | "watch" | "active" | null;
+type Status = "in" | "pre" | "watch" | "active" | null;
 const STATUS: [Exclude<Status, null>, string][] = [
   ["in", "Live"],
-  ["interrupted", "Interrupted"],
   ["pre", "Upcoming"],
   ["watch", "Watchlist"],
   ["active", "Active"],
@@ -73,12 +72,21 @@ export function TennisView(props: ViewProps) {
     return liveSides(f && f.at > boardAt ? { ...m, live: f.live } : m, props.livePrices);
   };
 
+  // Live includes interrupted matches (they sort below the ones in play).
   const statusOk = (m: TennisBoard["matches"][number], s: Status) =>
-    s === null ? true : s === "active" ? activeEvents.has(m.eventTicker) : s === "watch" ? watched.has(m.eventTicker) : m.state === s;
+    s === null
+      ? true
+      : s === "active"
+        ? activeEvents.has(m.eventTicker)
+        : s === "watch"
+          ? watched.has(m.eventTicker)
+          : s === "in"
+            ? m.state === "in" || m.state === "interrupted"
+            : m.state === s;
 
   // Each row's counts respect the other row's selection, so the numbers match what a tap would show.
   const counts = useMemo(() => {
-    const st = { in: 0, interrupted: 0, pre: 0, watch: 0, active: 0 };
+    const st = { in: 0, pre: 0, watch: 0, active: 0 };
     const tr = { atp: 0, wta: 0, challenger: 0, itf: 0 };
     for (const m of board?.matches ?? []) {
       if (tour === null || m.tour === tour) for (const [k] of STATUS) if (statusOk(m, k)) st[k]++;
@@ -92,15 +100,12 @@ export function TennisView(props: ViewProps) {
   const ordered = useMemo(() => orderRef.current.sort(board?.matches ?? []), [board]);
   const matches = ordered.filter((m) => (tour === null || m.tour === tour) && statusOk(m, status));
 
-  // Interrupted shows only when there's something in it (or it's selected).
-  const shownStatus = STATUS.filter(([k]) => k !== "interrupted" || counts.st.interrupted || status === k);
-
   return (
     <>
       <div class="filters">
         {props.notices}
-        <div class={`chips ${shownStatus.length > 4 ? "tight" : ""}`}>
-          {shownStatus.map(([k, label]) => (
+        <div class="chips">
+          {STATUS.map(([k, label]) => (
             <button class={`chip ${status === k ? "on" : ""}`} aria-pressed={status === k} onClick={() => setStatus(status === k ? null : k)}>
               {label}
               <span class="count num">{counts.st[k]}</span>
@@ -144,7 +149,7 @@ export function TennisView(props: ViewProps) {
             watched={watched.has(m.eventTicker)}
             onToggleWatch={() => props.toggleWatch(m.eventTicker)}
             tradingEnabled={props.tradingEnabled}
-            onBuy={(p) => props.onBuy(p, `${m.teams[0].name} vs ${m.teams[1].name}`)}
+            onBuy={(p) => props.onBuy(p, `${m.teams[0].name} vs ${m.teams[1].name}`, m.state !== "interrupted")}
             onCancel={props.onCancel}
           />
         ))}
