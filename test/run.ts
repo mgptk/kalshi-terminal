@@ -429,8 +429,12 @@ test("tennis: match state from live data and markets", () => {
   assert.deepEqual(matchState(liveOf("not_started"), [mkt("", "active"), mkt("", "active")]), { state: "pre", detail: "" });
   assert.equal(matchState(liveOf("closed", 2, "ended"), []).detail, "Final");
   assert.equal(matchState(liveOf("closed", 2, "retired"), []).detail, "Retired");
-  assert.deepEqual(matchState(liveOf("interrupted", 1), []), { state: "in", detail: "Interrupted" });
-  assert.deepEqual(matchState(liveOf("postponed", 1), []), { state: "in", detail: "Suspended" });
+  assert.deepEqual(matchState(liveOf("interrupted", 1), []), { state: "interrupted", detail: "Interrupted" });
+  assert.deepEqual(matchState(liveOf("postponed", 1), []), { state: "interrupted", detail: "Suspended" });
+  assert.deepEqual(matchState(liveOf("suspended", 2), []), { state: "interrupted", detail: "Suspended" });
+  assert.deepEqual(matchState(liveOf("delayed", 1), []), { state: "interrupted", detail: "Delayed" });
+  // Play resumes: live again.
+  assert.deepEqual(matchState(liveOf("live", 1, "1st_set"), []), { state: "in", detail: "Set 1" });
   assert.deepEqual(matchState(liveOf("postponed"), []), { state: "pre", detail: "Delayed" });
   assert.deepEqual(matchState(liveOf("cancelled"), []), { state: "post", detail: "Cancelled" });
   // Voided (walkover before it starts): Kalshi settles both sides as "scalar".
@@ -631,10 +635,10 @@ test("tennis: Elo pairs settled halves across pages and rates winners up", () =>
   assert.ok(seeded.players.T[0] - seeded.players.J[0] > 400); // tour starter stays well above an ITF starter
 });
 
-test("tennis order: live by favorite close, upcoming by favorite open, ties by start, finished last", () => {
+test("tennis order: live by favorite close, interrupted next, upcoming by favorite open, ties by start, finished last", () => {
   const side = (open: number | null, close: number | null, ask: number | null = null) =>
     ({ name: "", abbr: "", market: ask === null ? null : { ticker: "", yesAsk: ask, yesBid: null, last: null, status: "active", result: null }, open, close }) as any;
-  const m = (ev: string, state: "pre" | "in" | "post", tip: string, started: string | null, a: any, b: any) =>
+  const m = (ev: string, state: "pre" | "in" | "interrupted" | "post", tip: string, started: string | null, a: any, b: any) =>
     ({ eventTicker: ev, state, tip, started, teams: [a, b] }) as any;
   const T = (h: number, min = 0) => `2026-12-10T${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}:00Z`;
   const list = [
@@ -645,10 +649,12 @@ test("tennis order: live by favorite close, upcoming by favorite open, ties by s
     m("LIVE-90-LATE", "in", T(9), T(11), side(85, 90), side(15, 10)), // fav close 90, started 11:00
     m("LIVE-90-EARLY", "in", T(11), T(10), side(85, 90), side(15, 10)), // fav close 90, started 10:00 (actual, not scheduled)
     m("DONE", "post", T(8), T(8), side(99, 99), side(1, 1)),
+    m("INT-60", "interrupted", T(9), T(9), side(55, 60), side(45, 40)), // fav close 60
+    m("INT-95", "interrupted", T(9), T(9, 30), side(90, 95), side(10, 5)), // fav close 95
   ];
   assert.deepEqual(
     sortTennis(list).map((x) => x.eventTicker),
-    ["LIVE-90-EARLY", "LIVE-90-LATE", "LIVE-70", "PRE-HIGH-EARLY", "PRE-HIGH-LATE", "PRE-LOW", "DONE"],
+    ["LIVE-90-EARLY", "LIVE-90-LATE", "LIVE-70", "INT-95", "INT-60", "PRE-HIGH-EARLY", "PRE-HIGH-LATE", "PRE-LOW", "DONE"],
   );
 
   // A live match whose close isn't recorded yet keeps the favorite's last pre-start price, not the live one.
@@ -870,9 +876,10 @@ test("feed hub: reconnects with backoff, health check, closes 60s after the last
 test("feed app: followed games and their markets; streamed prices overlay the board's", () => {
   const q = (ticker: string, yesAsk: number) => ({ ticker, yesAsk, yesBid: yesAsk - 2, last: yesAsk - 1, status: "active", result: "" });
   const g = (ev: string, state: string) => ({ eventTicker: ev, state, teams: [{ market: q(`${ev}-A`, 40) }, { market: q(`${ev}-B`, 62) }] as [any, any] });
-  const games = [g("E1", "in"), g("E2", "pre"), g("E3", "in"), g("E4", "post"), g("E5", "pre")];
-  const followed = followedEvents(games, new Set(["E1", "E2", "E4"]), new Set(["E3", "E4", "E5"]));
-  // E1 live+watched; E2 watched but not live; E3 live position; E4 finished; E5 upcoming position.
+  const games = [g("E1", "in"), g("E2", "pre"), g("E3", "in"), g("E4", "post"), g("E5", "pre"), g("E6", "interrupted")];
+  const followed = followedEvents(games, new Set(["E1", "E2", "E4", "E6"]), new Set(["E3", "E4", "E5", "E6"]));
+  // E1 live+watched; E2 watched but not live; E3 live position; E4 finished; E5 upcoming position;
+  // E6 interrupted: not streamed, even watched and with a position.
   assert.deepEqual([...followed].sort(), ["E1", "E3", "E5"]);
   assert.deepEqual(feedTickers(games, followed), ["E1-A", "E1-B", "E3-A", "E3-B", "E5-A", "E5-B"]);
 

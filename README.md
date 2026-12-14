@@ -95,7 +95,7 @@ The **Workers Paid plan ($5/month) is recommended.** The free plan allows 10 ms 
 
 ## Live feed and refresh rates
 
-Games you follow closely get faster data: **live games on your watchlist, and unfinished games you hold a position in** (basketball and tennis). An open trade ticket's market is included too.
+Games you follow closely get faster data: **live games on your watchlist, and live or upcoming games you hold a position in** (basketball and tennis). Interrupted tennis matches aren't followed until play resumes. An open trade ticket's market is included too.
 
 - **Prices stream.** The app opens a WebSocket to `/api/feed`. A Durable Object (`Feed`, in `worker/feed.ts`) keeps one signed WebSocket to Kalshi for all your devices. It subscribes to `ticker` for the followed markets only, plus your account's `fill` and `market_positions`. Kalshi pushes a market's prices at most once a second when they change, and those prices replace the polled ones on the cards and in the trade ticket. A blue ● marks a streaming card.
 - **Fills update the portfolio at once.** A fill or position change triggers a portfolio reload that skips the server's short cache, then a second reload a couple of seconds later in case Kalshi's REST view trails.
@@ -140,7 +140,8 @@ Schedules (`wrangler.jsonc`): every 5 minutes, opening/closing prices and any mi
 | Record | Wins and losses this calendar year from the same Kalshi results |
 | Actual start | Kalshi only publishes the scheduled start, so the app notes when a match is first seen in play (board polls every 5 s while the app is open, plus the 5-minute cron). A match first seen mid-way is dated back about 4 minutes per game played; one first seen interrupted uses its scheduled start. |
 | Opening / closing price | Opening: first trade. Closing: last trade before the actual start. |
-| Order | Live matches by the favorite's closing price (highest first), then actual start. Upcoming by the favorite's opening price, then scheduled start. Finished at the bottom, ordered like live ones. Until a live match's close is recorded (a minute or so after the start), the favorite's last pre-start price stands in. |
+| Interrupted | A match that started and then stopped (Kalshi status interrupted, or suspended / postponed / delayed after a set has begun: rain, light, overnight). It gets its own chip, which appears only when there's one. Its score stays on the card, but it isn't streamed or fast-polled until play resumes. |
+| Order | Live matches by the favorite's closing price (highest first), then actual start. Interrupted next, ordered the same way. Upcoming by the favorite's opening price, then scheduled start. Finished at the bottom, ordered like live ones. Until a live match's close is recorded (a minute or so after the start), the favorite's last pre-start price stands in. |
 
 The Elo backfill takes about 100 minutes after the first deploy (around 70,000 matches, a few pages every 5 minutes). Until then the Elo column shows "—".
 

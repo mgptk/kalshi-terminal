@@ -6,7 +6,8 @@ import type { TradeSide } from "./types.ts";
 export interface Orderable {
   eventTicker: string;
   tip: string | null;
-  state: "pre" | "in" | "post";
+  /** "interrupted" is tennis only. */
+  state: "pre" | "in" | "interrupted" | "post";
   teams: TradeSide[];
 }
 type BoardGame = Orderable;
@@ -103,13 +104,16 @@ const ms = (iso: string | null) => (iso ? Date.parse(iso) : Number.POSITIVE_INFI
 /**
  * Tennis order:
  * - live matches first, by the favorite's closing price (highest first), then actual start;
+ * - interrupted next, ordered like live ones;
  * - upcoming next, by the favorite's opening price (highest first), then scheduled start;
  * - finished last, ordered like live ones.
  * Opening and closing prices don't change, so cards stay put. `fallback` prices a match
  * whose open/close isn't recorded yet (the close lands a minute or so after the start).
  */
+const GROUP = { in: 0, interrupted: 1, pre: 2, post: 3 } as const;
+
 export function sortTennis<G extends TennisOrderable>(matches: G[], fallback: (m: G) => number = currentFavPrice): G[] {
-  const group = (m: G) => (m.state === "in" ? 0 : m.state === "pre" ? 1 : 2);
+  const group = (m: G) => GROUP[m.state];
   const price = (m: G) => (m.state === "pre" ? favOpen(m) : favClose(m)) ?? fallback(m);
   const start = (m: G) => (m.state === "pre" ? ms(m.tip) : ms(m.started ?? m.tip));
   return [...matches].sort(

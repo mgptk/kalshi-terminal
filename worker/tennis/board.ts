@@ -53,10 +53,10 @@ export function matchState(live: TennisLive | null, markets: TennisMarket[]): { 
       return { state: "post", detail: ms === "retired" ? "Retired" : ms === "walkover" ? "Walkover" : "Final" };
     }
     if (IN_PLAY.has(live.status)) {
-      if (live.status === "interrupted") return { state: "in", detail: "Interrupted" };
-      // Suspended part-way (rain, darkness) and resuming later.
+      // Stopped part-way (rain, darkness, suspended overnight) and resuming later.
+      if (live.status === "interrupted") return { state: "interrupted", detail: "Interrupted" };
       if (live.status !== "live" && live.status !== "started" && live.sets.length)
-        return { state: "in", detail: live.status === "delayed" ? "Delayed" : "Suspended" };
+        return { state: "interrupted", detail: live.status === "delayed" ? "Delayed" : "Suspended" };
       if (live.status !== "live" && live.status !== "started") return { state: "pre", detail: "Delayed" };
       const set = live.matchStatus.match(/^(\d)(?:st|nd|rd|th)_set$/);
       return { state: "in", detail: set ? `Set ${set[1]}` : live.sets.length ? `Set ${live.sets.length}` : "Live" };

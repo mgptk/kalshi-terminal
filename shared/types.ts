@@ -195,7 +195,8 @@ export interface TennisMatch {
   tip: string | null; // ISO scheduled (projected) start
   /** ISO actual start, once the match has been seen in play. */
   started: string | null;
-  state: "pre" | "in" | "post";
+  /** "interrupted": started, then stopped (rain, light, suspended overnight); resumes later. */
+  state: "pre" | "in" | "interrupted" | "post";
   /** "Set 2", "Final", "Retired", "Interrupted", "Cancelled". */
   detail: string;
   volume: number;
