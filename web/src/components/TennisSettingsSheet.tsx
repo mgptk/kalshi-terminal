@@ -3,6 +3,8 @@ import type { TennisBoard } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { usd } from "../format.ts";
 import { CloseIcon, Sheet } from "./Sheet.tsx";
+import { FeedRows } from "./FeedRows.tsx";
+import type { FeedInfo } from "../feed.ts";
 
 const SOURCES: [string, string][] = [
   ["atp", "ATP rankings (ESPN, top 150)"],
@@ -18,7 +20,7 @@ function ago(iso: string | null | undefined) {
   return `${Math.round(h / 24)}d ago`;
 }
 
-export function TennisSettingsSheet(props: { board: TennisBoard; onClose: () => void; onChanged: () => void }) {
+export function TennisSettingsSheet(props: { board: TennisBoard; feed: FeedInfo; onClose: () => void; onChanged: () => void }) {
   const { board } = props;
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -63,6 +65,7 @@ export function TennisSettingsSheet(props: { board: TennisBoard; onClose: () => 
           {board.tradingEnabled ? "Enabled" : (board.tradingDisabledReason ?? "Disabled")}
         </span>
       </div>
+      <FeedRows feed={props.feed} enabled={board.feedEnabled && board.tradingEnabled} />
 
       <div class="section-title" style="margin-top:14px">Ranking sources</div>
       {SOURCES.map(([k, label]) => {

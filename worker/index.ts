@@ -1,4 +1,4 @@
-import { accessConfigured, requireAccess, tradingStatus } from "./access.ts";
+import { accessConfigured, feedStatus, requireAccess, tradingStatus } from "./access.ts";
 import { buildBoard, pxTargets, todaysEvents } from "./board.ts";
 import { summary } from "./espn.ts";
 import { cancelOrder, getPortfolio, placeOrder } from "./kalshi.ts";
@@ -6,7 +6,7 @@ import { chart, updatePx } from "./prices.ts";
 import { backfillResults, getRanks, getTeams, importKenpom, refreshRanks, retryMissingRanks } from "./ranks.ts";
 import { clearCached, type Env, etDateKey, HttpError, json } from "./util.ts";
 import { setWatched } from "./watchlist.ts";
-import { buildTennisBoard, utrOrder, pxKey, tennisPxTargets, tennisToday } from "./tennis/board.ts";
+import { buildTennisBoard, FAST_LIVE_MAX, fastLive, utrOrder, pxKey, tennisPxTargets, tennisToday } from "./tennis/board.ts";
 import { getTennisRanks, refreshTennisRanks, retryTennisRanks, updateUtr } from "./tennis/ranks.ts";
 import { eloStep } from "./tennis/elo.ts";
 import { TENNIS_SERIES } from "./kalshi.ts";
@@ -36,7 +36,9 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
 
   if (method === "GET" && path === "/api/live") {
     const ids = (url.searchParams.get("ids") ?? "").split(",").filter((x) => /^\d+$/.test(x)).slice(0, 40);
-    const settled = await Promise.allSettled(ids.map((id) => summary(id, false)));
+    // ?fast: a few followed games, polled every 3s, so a shorter cache (ESPN updates every few seconds).
+    const ttl = url.searchParams.has("fast") && ids.length <= FAST_LIVE_MAX ? 2500 : 8000;
+    const settled = await Promise.allSettled(ids.map((id) => summary(id, false, ttl)));
     return json({ games: settled.flatMap((r) => (r.status === "fulfilled" ? [r.value] : [])) });
   }
 
@@ -60,6 +62,11 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     return json(board);
   }
 
+  if (method === "GET" && path === "/api/tennis/live") {
+    const ids = (url.searchParams.get("ids") ?? "").split(",").filter((x) => /^[A-Za-z0-9-]{1,64}$/.test(x));
+    return json({ updated: new Date().toISOString(), live: await fastLive(ids.slice(0, FAST_LIVE_MAX)) });
+  }
+
   if (method === "GET" && (m = path.match(/^\/api\/tennis\/chart\/([A-Z0-9-]+)$/))) {
     const dateKey = etDateKey();
     const target = tennisPxTargets(await tennisToday(env, dateKey)).get(m[1]);
@@ -69,7 +76,19 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
 
   if (method === "GET" && path === "/api/portfolio") {
     await requireTrading(req, env);
-    return json(await getPortfolio(env));
+    return json(await getPortfolio(env, url.searchParams.has("fresh")));
+  }
+
+  // Live feed: a WebSocket to the Feed Durable Object, which streams prices and fills from Kalshi.
+  if (method === "GET" && path === "/api/feed") {
+    await requireTrading(req, env);
+    // WebSocket handshakes skip CORS, so only our own pages may open one.
+    if (req.headers.get("origin") !== url.origin) throw new HttpError(403, "Cross-origin feed blocked");
+    const fs = feedStatus(env);
+    if (!fs.enabled) throw new HttpError(404, fs.reason ?? "Live feed off", "feed_off");
+    if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") throw new HttpError(426, "Expected a WebSocket");
+    const ns = env.FEED_DO!;
+    return ns.get(ns.idFromName("feed")).fetch(req);
   }
 
   if (method === "POST" && path === "/api/order") {
@@ -209,6 +228,8 @@ async function daily(env: Env) {
   await step("results", () => backfillResults(env, 6));
   await step("tennis ranks", () => refreshTennisRanks(env));
 }
+
+export { Feed } from "./feed.ts";
 
 export default {
   async fetch(req, env, ctx): Promise<Response> {

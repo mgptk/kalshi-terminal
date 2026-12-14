@@ -5,6 +5,7 @@ import { usd } from "./format.ts";
 import { TradeSheet } from "./components/TradeSheet.tsx";
 import type { Order } from "./components/CardBits.tsx";
 import { type BoardMeta, eventOf, usePoll } from "./views/common.ts";
+import { useFeed, withLive } from "./feed.ts";
 import { CbbView } from "./views/CbbView.tsx";
 import { TennisView } from "./views/TennisView.tsx";
 
@@ -41,14 +42,26 @@ export function App() {
   const [settings, setSettings] = useState(false);
 
   const tradingEnabled = !!current?.tradingEnabled;
-  const loadPortfolio = useCallback(() => {
+  const loadPortfolio = useCallback((fresh = false) => {
     if (!tradingEnabled) return;
     api
-      .portfolio()
+      .portfolio(fresh)
       .then((p) => (setPortfolio(p), setPortfolioErr(null)))
       .catch((e) => setPortfolioErr(e.message));
   }, [tradingEnabled]);
   usePoll(loadPortfolio, PORTFOLIO_MS, [tradingEnabled]);
+
+  // Live feed: the view says which markets to follow; an open trade ticket's market is followed too.
+  const [targets, setTargets] = useState<string[]>([]);
+  const onFeedTargets = useCallback((t: string[]) => setTargets((prev) => (prev.join(",") === t.join(",") ? prev : t)), []);
+  const tradeTicker = trade?.side.market?.ticker;
+  const feedTargets = useMemo(
+    () => (tradeTicker && !targets.includes(tradeTicker) ? [...targets, tradeTicker].sort() : targets),
+    [targets, tradeTicker],
+  );
+  const feedEnabled = tradingEnabled && !!current?.feedEnabled;
+  // A fill or position change: reload the portfolio, skipping the server's short cache.
+  const feed = useFeed(feedEnabled, feedTargets, () => loadPortfolio(true));
 
   // Watchlist: server copy plus recent local taps (KV reads can lag a write by up to a minute).
   const [watchOverrides, setWatchOverrides] = useState<Record<string, { on: boolean; until: number }>>({});
@@ -91,7 +104,7 @@ export function App() {
     } catch (e: any) {
       alert(`Cancel failed: ${e.message}`);
     }
-    loadPortfolio();
+    loadPortfolio(true);
   };
 
   const notices = (
@@ -115,6 +128,10 @@ export function App() {
     notices,
     settingsOpen: settings,
     onCloseSettings: () => setSettings(false),
+    livePrices: feed.prices,
+    feed,
+    feedEnabled,
+    onFeedTargets,
   };
 
   return (
@@ -167,13 +184,13 @@ export function App() {
 
       {trade && current && (
         <TradeSheet
-          team={trade.side}
+          team={{ ...trade.side, market: withLive(trade.side.market, feed.prices) }}
           matchup={trade.matchup}
           maxDollars={current.maxOrderDollars}
           cash={portfolio?.cash ?? null}
           kalshiEnv={current.kalshiEnv}
           onClose={() => setTrade(null)}
-          onPlaced={loadPortfolio}
+          onPlaced={() => loadPortfolio(true)}
         />
       )}
     </div>

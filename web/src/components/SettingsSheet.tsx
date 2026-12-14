@@ -3,6 +3,8 @@ import type { Board } from "../../../shared/types.ts";
 import { api } from "../api.ts";
 import { usd } from "../format.ts";
 import { CloseIcon, Sheet } from "./Sheet.tsx";
+import { FeedRows } from "./FeedRows.tsx";
+import type { FeedInfo } from "../feed.ts";
 
 const NAMES: Record<string, string> = { kp: "KenPom", tv: "Barttorvik", bpi: "ESPN BPI" };
 
@@ -14,7 +16,7 @@ function ago(iso: string) {
   return `${Math.round(h / 24)}d ago`;
 }
 
-export function SettingsSheet(props: { board: Board; onClose: () => void; onChanged: () => void }) {
+export function SettingsSheet(props: { board: Board; feed: FeedInfo; onClose: () => void; onChanged: () => void }) {
   const { board } = props;
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -84,6 +86,7 @@ export function SettingsSheet(props: { board: Board; onClose: () => void; onChan
           {board.tradingEnabled ? "Enabled" : (board.tradingDisabledReason ?? "Disabled")}
         </span>
       </div>
+      <FeedRows feed={props.feed} enabled={board.feedEnabled && board.tradingEnabled} />
       <p class="help">Account and cap are set in wrangler.jsonc (KALSHI_ENV, MAX_ORDER_DOLLARS).</p>
 
       <div class="section-title" style="margin-top:14px">Ranking sources</div>

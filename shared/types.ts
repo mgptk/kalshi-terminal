@@ -60,6 +60,8 @@ export interface Board {
   kalshiEnv: string;
   tradingEnabled: boolean;
   tradingDisabledReason?: string;
+  /** Live price/position feed available (WebSocket /api/feed). */
+  feedEnabled: boolean;
   maxOrderDollars: number;
   /** Event tickers on the watchlist. */
   watchlist: string[];
@@ -215,6 +217,8 @@ export interface TennisBoard {
   kalshiEnv: string;
   tradingEnabled: boolean;
   tradingDisabledReason?: string;
+  /** Live price/position feed available (WebSocket /api/feed). */
+  feedEnabled: boolean;
   maxOrderDollars: number;
   watchlist: string[];
 }

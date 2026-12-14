@@ -1,4 +1,4 @@
-import type { Board, ChartData, LiveGame, PortfolioData, TennisBoard } from "../../shared/types.ts";
+import type { Board, ChartData, LiveGame, PortfolioData, TennisBoard, TennisLive } from "../../shared/types.ts";
 
 export class ApiError extends Error {
   status: number;
@@ -26,12 +26,15 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   board: () => call<Board>("/api/board"),
-  live: (ids: string[]) => call<{ games: LiveGame[] }>(`/api/live?ids=${ids.join(",")}`),
+  live: (ids: string[], fast = false) => call<{ games: LiveGame[] }>(`/api/live?ids=${ids.join(",")}${fast ? "&fast=1" : ""}`),
+  tennisLive: (milestoneIds: string[]) =>
+    call<{ updated: string; live: TennisLive[] }>(`/api/tennis/live?ids=${milestoneIds.map(encodeURIComponent).join(",")}`),
   box: (espnId: string) => call<LiveGame>(`/api/box/${espnId}`),
   chart: (eventTicker: string, path = "/api/chart") => call<ChartData>(`${path}/${eventTicker}`),
   tennisBoard: () => call<TennisBoard>("/api/tennis/board"),
   tennisRefresh: () => call<{ sources: Record<string, any> }>("/api/tennis/refresh", { method: "POST" }),
-  portfolio: () => call<PortfolioData>("/api/portfolio"),
+  /** fresh: skip the server's short portfolio cache (after a fill). */
+  portfolio: (fresh = false) => call<PortfolioData>(`/api/portfolio${fresh ? "?fresh=1" : ""}`),
   order: (body: { ticker: string; priceCents: number; dollars: number; tif: "gtc" | "ioc" }) =>
     call<{ orderId: string; requested: number; filled: number; remaining: number; avgPriceCents: number | null }>(
       "/api/order",

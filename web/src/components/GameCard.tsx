@@ -15,6 +15,8 @@ export function GameCard(props: {
   onBuy: (game: BoardGame, team: BoardTeam) => void;
   onBox: (game: BoardGame) => void;
   onCancel: (order: Order) => Promise<void>;
+  /** Prices are streaming for this game. */
+  streaming?: boolean;
 }) {
   const { game, live } = props;
   const [open, setOpen] = useState(false);
@@ -32,6 +34,7 @@ export function GameCard(props: {
           <span>{tipTime(game.tip)}</span>
         )}
         <span class="spacer" />
+{props.streaming && <span class="stream-dot" title="Prices streaming live" aria-label="Prices streaming live" />}
         <span class="num">{compactNum(game.volume)} vol</span>
         <Star on={props.watched} onToggle={() => props.onToggleWatch(game)} />
       </div>

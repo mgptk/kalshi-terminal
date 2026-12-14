@@ -3,7 +3,7 @@
 import { TENNIS_SERIES, type TennisSeries } from "../kalshi.ts";
 import { addDays, type Env, etDateKey, etMidnightTs, num, toCents } from "../util.ts";
 import { getPx, type PxTarget } from "../prices.ts";
-import { tradingStatus } from "../access.ts";
+import { feedStatus, tradingStatus } from "../access.ts";
 import { getWatchlist } from "../watchlist.ts";
 import { sortTennis } from "../../shared/order.ts";
 import type { MarketQuote, TennisBoard, TennisLive, TennisMatch, TennisPlayer } from "../../shared/types.ts";
@@ -270,7 +270,25 @@ export async function buildTennisBoard(env: Env): Promise<TennisBoard> {
     kalshiEnv: env.KALSHI_ENV === "prod" ? "prod" : "demo",
     tradingEnabled: ts.enabled,
     tradingDisabledReason: ts.reason,
+    feedEnabled: feedStatus(env).enabled,
     maxOrderDollars: Number(env.MAX_ORDER_DOLLARS || 0),
     watchlist,
   };
+}
+
+/** Most matches whose scores the app may poll quickly (live and followed). */
+export const FAST_LIVE_MAX = 12;
+
+/**
+ * Scores for a few followed matches, fresher than the board's (2.5s cache instead of 5s).
+ * Unknown milestone ids are ignored.
+ */
+export async function fastLive(milestoneIds: string[], dateKey = etDateKey()): Promise<TennisLive[]> {
+  const byId = new Map((await matchesSince(dateKey)).map((m) => [m.milestoneId, m]));
+  const known = [...new Set(milestoneIds)].filter((id) => byId.has(id)).slice(0, FAST_LIVE_MAX);
+  const raw = await liveFor(known, 2500);
+  return known.flatMap((id) => {
+    const x = raw.get(id);
+    return x ? [parseLive(x, byId.get(id)!.playerIds)] : [];
+  });
 }

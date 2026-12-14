@@ -5,7 +5,7 @@ import { getPx, type PxTarget } from "./prices.ts";
 import { resolveTeam, type TeamIndex } from "./teams.ts";
 import { type Env, etDateKey, num, toCents } from "./util.ts";
 import type { Board, BoardGame, BoardTeam } from "../shared/types.ts";
-import { tradingStatus } from "./access.ts";
+import { feedStatus, tradingStatus } from "./access.ts";
 import { finalsLast, sortGames } from "../shared/order.ts";
 import { getWatchlist } from "./watchlist.ts";
 
@@ -168,6 +168,7 @@ export async function buildBoard(env: Env): Promise<Board> {
     kalshiEnv: env.KALSHI_ENV === "prod" ? "prod" : "demo",
     tradingEnabled: ts.enabled,
     tradingDisabledReason: ts.reason,
+    feedEnabled: feedStatus(env).enabled,
     maxOrderDollars: Number(env.MAX_ORDER_DOLLARS || 0),
     watchlist,
   };

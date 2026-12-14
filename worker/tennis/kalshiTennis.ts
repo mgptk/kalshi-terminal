@@ -284,11 +284,11 @@ function lastWinner(rw: string[], ids: [string, string]): 0 | 1 | null {
   return last === ids[0] ? 0 : last === ids[1] ? 1 : null;
 }
 
-/** Live data for the given milestones (100 per request), cached 5s. */
-export function liveFor(milestoneIds: string[]): Promise<Map<string, any>> {
+/** Live data for the given milestones (100 per request), cached 5s by default. */
+export function liveFor(milestoneIds: string[], ttlMs = 5000): Promise<Map<string, any>> {
   const ids = [...new Set(milestoneIds)].sort();
   if (!ids.length) return Promise.resolve(new Map());
-  return cachedWithFallback(`tennis:live:${ids.join(",")}`, 5000, async () => {
+  return cachedWithFallback(`tennis:live:${ids.join(",")}`, ttlMs, async () => {
     const out = new Map<string, any>();
     for (let i = 0; i < ids.length; i += 100) {
       const qs = ids
