@@ -8,6 +8,8 @@ export interface MarketQuote {
   last: number | null;
   status: string;
   result: string;
+  /** Kalshi exchange shard (an order can only use the cash held on its market's shard). */
+  shard?: number;
 }
 
 /** One side of a game or match that can be bought: a team or a player. */
@@ -104,7 +106,10 @@ export interface ChartData {
 
 export interface PortfolioData {
   env: string;
+  /** All shards, rounded down to the cent. */
   cash: number;
+  /** Cash per Kalshi exchange shard, rounded down. */
+  cashByShard?: Record<string, number>;
   positionsValue: number;
   total: number;
   restingOrders: {

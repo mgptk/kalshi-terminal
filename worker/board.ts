@@ -129,6 +129,7 @@ export async function buildBoard(env: Env): Promise<Board> {
           last: toCents(m.last_price_dollars),
           status: m.status,
           result: m.result,
+          shard: m.exchange_index,
         },
         open: px.open[m.ticker] ?? null,
         close: px.close[m.ticker] ?? null,

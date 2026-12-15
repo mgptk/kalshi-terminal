@@ -75,6 +75,7 @@ function quote(m: TennisMarket | undefined): MarketQuote | null {
     last: toCents(m.last_price_dollars),
     status: m.status,
     result: m.result,
+    shard: m.exchange_index,
   };
 }
 

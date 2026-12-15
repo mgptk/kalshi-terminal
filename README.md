@@ -20,7 +20,9 @@ A phone-first terminal for trading Kalshi men's college basketball game-winner m
 - Live: set scores with tiebreak points, current game score, server, and when Kalshi has them aces, double faults, first-serve %, break points, points won and the last 10 points. A *Delayed data* tag shows when Kalshi marks the feed delayed.
 - Filters: Live / Upcoming / Watchlist / Active, plus a second row ATP / WTA / Challenger / ITF. The rows combine; tap a selected chip to clear it.
 
-**Trading:** buy YES with limit orders only, sized in dollars. Contracts are floored to Kalshi's 0.01 granularity. You can choose *Good until cancelled* or *Fill now or cancel*. Each order needs a second tap to confirm and is capped at `MAX_ORDER_DOLLARS`.
+**Watchlist:** tap ☆ on any game or match. The list is shared across devices. A game leaves it on its own once Kalshi has officially settled it (every market in the event `finalized`, checked every 5 minutes); anything older than 3 days is dropped as well.
+
+**Trading:** buy YES with limit orders only, sized in dollars. Contracts are floored to Kalshi's 0.01 granularity. You can choose *Good until cancelled* or *Fill now or cancel*. Each order needs a second tap to confirm and is capped at `MAX_ORDER_DOLLARS`. MAX (and Optimize Fees) use only the cash on the market's exchange shard, because API orders can't draw on other shards the way Kalshi's own app does. If some cash sits on another shard, the order sheet says so; move it at kalshi.com → Account → Exchange indexes.
 
 ## Setup
 
@@ -120,7 +122,7 @@ Games you follow closely get faster data: **live games on your watchlist, and li
 | Best win / worst loss | Season results from ESPN scoreboards (backfilled from Nov 1, updated daily), using composite ranks |
 | Bonus | Opponent team fouls this half: 7+ = BONUS (1-and-1), 10+ = 2X BONUS. Second-half fouls carry into OT. Thresholds are in `worker/espn.ts`. |
 | Run | Points per team over the last 4:00 of game time, from play-by-play |
-| Portfolio | Kalshi `GET /portfolio/balance`: cash = `balance`, positions = `portfolio_value`, total = sum |
+| Portfolio | Kalshi `GET /portfolio/balance`: cash = `balance_dollars`, positions = `portfolio_value_dollars`, total = sum. Each is rounded *down* to the cent, like Kalshi shows it (balances can carry $0.0001 digits). Cash per exchange shard comes from `balance_breakdown` |
 
 Schedules (`wrangler.jsonc`): every 5 minutes, opening/closing prices and any missing results days; daily at 11:00 UTC, rankings, team list and yesterday's results.
 

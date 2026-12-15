@@ -5,11 +5,12 @@ import { generateKeyPairSync, createPublicKey, verify as nodeVerify, constants }
 import { buildTeamIndex, resolveTeam } from "../worker/teams.ts";
 import { parseScoreboard, parseSummary, elapsedSec, scoringRun, halfFouls } from "../worker/espn.ts";
 import { composite, parseBpi, parseKenpomPaste, parseTorvik, resumeFor, finals } from "../worker/ranks.ts";
-import { contractsFor, estimateFee, pkcs1ToPkcs8 } from "../worker/kalshi.ts";
+import { contractsFor, estimateFee, floorCents, parseBalance, pkcs1ToPkcs8 } from "../worker/kalshi.ts";
 import { matchEvents } from "../worker/board.ts";
 import { closeFrom, openFrom } from "../worker/prices.ts";
 import { addDays, etDateKey, etMidnightTs, kalshiDateCode } from "../worker/util.ts";
 import { requireAccess } from "../worker/access.ts";
+import { eventSettled, pruneSettled, setWatched } from "../worker/watchlist.ts";
 import { favoriteIdx, flipMatch, FrozenOrder, sortGames, sortTennis, TennisSnapshot } from "../shared/order.ts";
 import { estimateStart, GAME_SEC, noteStarts } from "../worker/tennis/starts.ts";
 import { feeOptimizedDollars, maxOrderDollars } from "../shared/orderMath.ts";
@@ -307,6 +308,48 @@ test("game order: tip time, then favorite price; live games stay put", () => {
     ids(new FrozenOrder().sort([game("F", seven, 99, 1, "post"), game("L", eight, 60, 40, "in"), game("U", eight, 80, 20)])),
     "U,L,F",
   );
+});
+
+test("balance: sub-cent cash rounds down, never up; cash per exchange shard", () => {
+  assert.equal(floorCents("100.0058"), 100); // nearest-cent rounding would show $100.01
+  assert.equal(floorCents("100.0100"), 100.01);
+  assert.equal(floorCents("0.29"), 0.29); // float noise (0.29 * 100 = 28.999…) doesn't lose a cent
+  assert.equal(floorCents("1234.567891"), 1234.56);
+  assert.equal(floorCents(""), null);
+  const b = parseBalance({
+    balance: 10000,
+    balance_dollars: "100.0058",
+    portfolio_value: 4999,
+    portfolio_value_dollars: "49.9973",
+    balance_breakdown: [
+      { exchange_index: 0, balance: "0.0105" },
+      { exchange_index: 3, balance: "99.9953" },
+    ],
+  });
+  assert.deepEqual(b, { cash: 100, cashByShard: { "0": 0.01, "3": 99.99 }, positionsValue: 49.99, total: 150 });
+  // Older shape: whole cents only.
+  assert.deepEqual(parseBalance({ balance: 1234, portfolio_value: 500 }), { cash: 12.34, cashByShard: {}, positionsValue: 5, total: 17.34 });
+});
+
+test("MAX never needs more than the cash, using Kalshi's fill rounding", () => {
+  // Kalshi: trade fee = ceil to $0.000001 of 0.07·C·P·(1−P); the balance change is then
+  // aligned (rounded against you) to $0.0001 for direct members.
+  const kalshiCost = (c: number, pc: number) => {
+    const micro = Math.round(c * pc * 1e4); // C × P in $0.000001
+    const fee = Math.ceil(0.07 * c * (pc / 100) * (1 - pc / 100) * 1e6 - 1e-6);
+    return Math.ceil((micro + fee) / 100 - 1e-9) / 1e4;
+  };
+  let checked = 0;
+  for (let cashC = 1; cashC <= 5000; cashC += 7)
+    for (const pc of [1, 2, 7, 33, 50, 51, 77, 93, 98, 99]) {
+      const cash = cashC / 100;
+      const d = maxOrderDollars(cash, 0, pc);
+      const c = contractsFor(d, pc);
+      if (c < 0.01) continue;
+      checked++;
+      assert.ok(kalshiCost(c, pc) <= cash + 1e-9, `cash ${cash} at ${pc}¢: MAX ${d} costs ${kalshiCost(c, pc)}`);
+    }
+  assert.ok(checked > 3000);
 });
 
 test("MAX amount: lesser of cash (minus fee room) and order cap", () => {
@@ -714,6 +757,40 @@ test("tennis starts: first sighting in play, estimated back by games played, ear
   assert.deepEqual(d1, { A: now - GAME_SEC }); // B hasn't started
   const d2 = await noteStarts(env, new Map([["A", live("live", [[5, 5]])]]), sm, now + 3000);
   assert.equal(d2.A, now - GAME_SEC); // never moved later
+});
+
+test("watchlist: settled games drop off; undecided, disputed and future games stay", async () => {
+  assert.equal(eventSettled([{ status: "finalized" }, { status: "finalized" }]), true);
+  assert.equal(eventSettled([{ status: "finalized" }, { status: "determined" }]), false); // can still be disputed
+  assert.equal(eventSettled([{ status: "disputed" }, { status: "finalized" }]), false);
+  assert.equal(eventSettled([]), false);
+
+  const store = new Map<string, string>();
+  const env: any = { KV: { get: async (k: string) => (store.has(k) ? JSON.parse(store.get(k)!) : null), put: async (k: string, v: string) => void store.set(k, v) } };
+  const now = Date.parse("2026-12-15T18:00:00Z");
+  const status: Record<string, string[]> = {
+    "KXNCAAMBGAME-26DEC14DUKEUNC": ["finalized", "finalized"], // settled: removed
+    "KXITFMATCH-26DEC15AAABBB": ["determined", "determined"], // result known, settlement pending: kept
+    "KXATPMATCH-26DEC15CCCDDD": ["active", "active"], // in play: kept
+  };
+  const asked: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string) => {
+    const ev = new URL(url).searchParams.get("event_ticker")!;
+    asked.push(ev);
+    return new Response(JSON.stringify({ markets: (status[ev] ?? []).map((s) => ({ status: s })) }), { status: 200 });
+  }) as any;
+  try {
+    for (const t of [...Object.keys(status), "KXNCAAMBGAME-26DEC20FUTURE", "KXNCAAMBGAME-26DEC01OLDGAME"]) store.set("watchlist:v1", JSON.stringify([...(JSON.parse(store.get("watchlist:v1") ?? "[]")), t]));
+    const removed = await pruneSettled(env, now);
+    assert.deepEqual(removed, ["KXNCAAMBGAME-26DEC14DUKEUNC"]);
+    assert.deepEqual(JSON.parse(store.get("watchlist:v1")!), ["KXITFMATCH-26DEC15AAABBB", "KXATPMATCH-26DEC15CCCDDD", "KXNCAAMBGAME-26DEC20FUTURE"]);
+    assert.ok(!asked.includes("KXNCAAMBGAME-26DEC20FUTURE")); // not checked: can't have settled
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  // Toggling still works through the same path.
+  assert.ok((await setWatched(env, "KXATPMATCH-26DEC15CCCDDD", false)).every((t) => t !== "KXATPMATCH-26DEC15CCCDDD"));
 });
 
 // ---- Live feed ------------------------------------------------------------------
