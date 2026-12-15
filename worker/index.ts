@@ -5,7 +5,7 @@ import { cancelOrder, getPortfolio, placeOrder } from "./kalshi.ts";
 import { chart, updatePx } from "./prices.ts";
 import { backfillResults, getRanks, getTeams, importKenpom, refreshRanks, retryMissingRanks } from "./ranks.ts";
 import { clearCached, type Env, etDateKey, HttpError, json } from "./util.ts";
-import { pruneSettled, setWatched } from "./watchlist.ts";
+import { decidedOnBoard, pruneDecided, setWatched, unwatch } from "./watchlist.ts";
 import { buildTennisBoard, FAST_LIVE_MAX, fastLive, utrOrder, pxKey, tennisPxTargets, tennisToday } from "./tennis/board.ts";
 import { getTennisRanks, refreshTennisRanks, retryTennisRanks, updateUtr } from "./tennis/ranks.ts";
 import { eloStep } from "./tennis/elo.ts";
@@ -31,6 +31,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     const board = await buildBoard(env);
     // First run after deploy: kick off rankings/results in the background.
     if (!board.ranks.updated) ctx.waitUntil(initialLoad(env));
+    board.watchlist = dropDecided(env, ctx, board.watchlist, board.games);
     return json(board);
   }
 
@@ -59,6 +60,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     const board = await buildTennisBoard(env);
     // First run after deploy: load rankings in the background.
     if (!board.ranks.updated) ctx.waitUntil(tennisInitialLoad(env));
+    board.watchlist = dropDecided(env, ctx, board.watchlist, board.matches);
     return json(board);
   }
 
@@ -150,6 +152,22 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   throw new HttpError(404, "Not found");
 }
 
+/**
+ * Take games off the watchlist the moment the board shows them as Won / Lost: drop them from this
+ * response and remove them from the stored list in the background.
+ */
+function dropDecided(env: Env, ctx: ExecutionContext, watchlist: string[], games: Parameters<typeof decidedOnBoard>[1]): string[] {
+  const done = decidedOnBoard(watchlist, games);
+  if (!done.length) return watchlist;
+  ctx.waitUntil(
+    unwatch(env, done).then(
+      () => console.log(`watchlist: removed decided ${done.join(", ")}`),
+      (e) => console.error("watchlist: removing decided games failed", e),
+    ),
+  );
+  return watchlist.filter((t) => !done.includes(t));
+}
+
 async function requireTrading(req: Request, env: Env) {
   await requireAccess(req, env);
   const ts = tradingStatus(env);
@@ -216,8 +234,8 @@ async function every5min(env: Env) {
 
   // Both sports: drop watched games once Kalshi has settled them.
   await step("watchlist", async () => {
-    const removed = await pruneSettled(env);
-    if (removed.length) console.log(`watchlist: removed settled ${removed.join(", ")}`);
+    const removed = await pruneDecided(env);
+    if (removed.length) console.log(`watchlist: removed decided ${removed.join(", ")}`);
   });
 }
 

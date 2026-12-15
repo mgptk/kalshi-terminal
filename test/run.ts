@@ -10,7 +10,7 @@ import { matchEvents } from "../worker/board.ts";
 import { closeFrom, openFrom } from "../worker/prices.ts";
 import { addDays, etDateKey, etMidnightTs, kalshiDateCode } from "../worker/util.ts";
 import { requireAccess } from "../worker/access.ts";
-import { eventSettled, pruneSettled, setWatched } from "../worker/watchlist.ts";
+import { decidedOnBoard, eventDecided, pruneDecided, setWatched } from "../worker/watchlist.ts";
 import { favoriteIdx, flipMatch, FrozenOrder, sortGames, sortTennis, TennisSnapshot } from "../shared/order.ts";
 import { estimateStart, GAME_SEC, noteStarts } from "../worker/tennis/starts.ts";
 import { feeOptimizedDollars, maxOrderDollars } from "../shared/orderMath.ts";
@@ -759,32 +759,43 @@ test("tennis starts: first sighting in play, estimated back by games played, ear
   assert.equal(d2.A, now - GAME_SEC); // never moved later
 });
 
-test("watchlist: settled games drop off; undecided, disputed and future games stay", async () => {
-  assert.equal(eventSettled([{ status: "finalized" }, { status: "finalized" }]), true);
-  assert.equal(eventSettled([{ status: "finalized" }, { status: "determined" }]), false); // can still be disputed
-  assert.equal(eventSettled([{ status: "disputed" }, { status: "finalized" }]), false);
-  assert.equal(eventSettled([]), false);
+test("watchlist: games drop off when they show Won / Lost; undecided and future games stay", async () => {
+  // Same rule as the cards' Won / Lost buttons: a yes/no result on every market.
+  assert.equal(eventDecided([{ status: "determined", result: "yes" }, { status: "determined", result: "no" }]), true);
+  assert.equal(eventDecided([{ status: "closed", result: "" }, { status: "closed", result: "" }]), false); // over, no result yet
+  assert.equal(eventDecided([{ status: "active", result: "yes" }, { status: "active", result: "" }]), false);
+  assert.equal(eventDecided([{ status: "finalized", result: "void" }, { status: "finalized", result: "void" }]), true); // voided
+  assert.equal(eventDecided([]), false);
+
+  const side = (result?: string) => ({ market: { result } });
+  const boardGames = [
+    { eventTicker: "A", teams: [side("yes"), side("no")] }, // Won / Lost: removed
+    { eventTicker: "B", teams: [side(""), side("")] }, // in play
+    { eventTicker: "C", teams: [side("yes"), side("no")] }, // decided but not watched
+    { eventTicker: "D", teams: [side("yes"), { market: null }] }, // a side has no market
+  ];
+  assert.deepEqual(decidedOnBoard(["A", "B", "D"], boardGames), ["A"]);
 
   const store = new Map<string, string>();
   const env: any = { KV: { get: async (k: string) => (store.has(k) ? JSON.parse(store.get(k)!) : null), put: async (k: string, v: string) => void store.set(k, v) } };
   const now = Date.parse("2026-12-15T18:00:00Z");
-  const status: Record<string, string[]> = {
-    "KXNCAAMBGAME-26DEC14DUKEUNC": ["finalized", "finalized"], // settled: removed
-    "KXITFMATCH-26DEC15AAABBB": ["determined", "determined"], // result known, settlement pending: kept
-    "KXATPMATCH-26DEC15CCCDDD": ["active", "active"], // in play: kept
+  const markets: Record<string, { status: string; result: string }[]> = {
+    "KXNCAAMBGAME-26DEC14DUKEUNC": [{ status: "finalized", result: "yes" }, { status: "finalized", result: "no" }], // removed
+    "KXITFMATCH-26DEC15AAABBB": [{ status: "determined", result: "no" }, { status: "determined", result: "yes" }], // removed
+    "KXATPMATCH-26DEC15CCCDDD": [{ status: "active", result: "" }, { status: "active", result: "" }], // in play: kept
   };
   const asked: string[] = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (url: string) => {
     const ev = new URL(url).searchParams.get("event_ticker")!;
     asked.push(ev);
-    return new Response(JSON.stringify({ markets: (status[ev] ?? []).map((s) => ({ status: s })) }), { status: 200 });
+    return new Response(JSON.stringify({ markets: markets[ev] ?? [] }), { status: 200 });
   }) as any;
   try {
-    for (const t of [...Object.keys(status), "KXNCAAMBGAME-26DEC20FUTURE", "KXNCAAMBGAME-26DEC01OLDGAME"]) store.set("watchlist:v1", JSON.stringify([...(JSON.parse(store.get("watchlist:v1") ?? "[]")), t]));
-    const removed = await pruneSettled(env, now);
-    assert.deepEqual(removed, ["KXNCAAMBGAME-26DEC14DUKEUNC"]);
-    assert.deepEqual(JSON.parse(store.get("watchlist:v1")!), ["KXITFMATCH-26DEC15AAABBB", "KXATPMATCH-26DEC15CCCDDD", "KXNCAAMBGAME-26DEC20FUTURE"]);
+    for (const t of [...Object.keys(markets), "KXNCAAMBGAME-26DEC20FUTURE", "KXNCAAMBGAME-26DEC01OLDGAME"]) store.set("watchlist:v1", JSON.stringify([...(JSON.parse(store.get("watchlist:v1") ?? "[]")), t]));
+    const removed = await pruneDecided(env, now);
+    assert.deepEqual(removed, ["KXNCAAMBGAME-26DEC14DUKEUNC", "KXITFMATCH-26DEC15AAABBB"]);
+    assert.deepEqual(JSON.parse(store.get("watchlist:v1")!), ["KXATPMATCH-26DEC15CCCDDD", "KXNCAAMBGAME-26DEC20FUTURE"]);
     assert.ok(!asked.includes("KXNCAAMBGAME-26DEC20FUTURE")); // not checked: can't have settled
   } finally {
     globalThis.fetch = realFetch;
