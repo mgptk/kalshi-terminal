@@ -15,7 +15,6 @@ function rankText(p: TennisPlayer) {
 
 /** "14.22", or "8.xx" when UTR hides the decimals. */
 const utrValue = (p: TennisPlayer) => (p.utr ? p.utr.toFixed(2) : p.utrBand ? `${p.utrBand}.xx` : null);
-const utrText = (p: TennisPlayer) => (utrValue(p) ? `UTR ${utrValue(p)}` : null);
 
 export function TennisCard(props: {
   match: TennisMatch;
@@ -79,6 +78,8 @@ export function TennisCard(props: {
         <OrderPill order={o} sides={m.teams} onCancel={props.onCancel} />
       ))}
 
+      {hasRatings(m) && <RatingsBlock match={m} />}
+
       {m.state !== "pre" && live?.stats && hasStats(live.stats) && <StatsBlock match={m} stats={live.stats} delayed={live.delayed} />}
 
       {open && (
@@ -120,31 +121,6 @@ export function TennisCard(props: {
                 ))}
               </tbody>
             </table>
-          </div>
-          <div>
-            <div class="section-title">Ratings</div>
-            <table class="mini-table">
-              <thead>
-                <tr>
-                  <th style="width:34%">Player</th>
-                  <th>Rank</th>
-                  <th>UTR</th>
-                  <th>Elo</th>
-                  <th>{new Date().getFullYear()}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {m.teams.map((p) => (
-                  <tr>
-                    <td>{p.short}</td>
-                    <td class="num">{p.rank ?? "—"}</td>
-                    <td class="num">{utrValue(p) ?? "—"}</td>
-                    <td class="num">{p.elo ?? "—"}</td>
-                    <td class="num">{p.record ?? "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
             <p class="help" style="margin-top:6px">
               Rank: {[...new Set(m.teams.map((p) => p.rankSource).filter(Boolean))].join(", ") || "unranked"}. Elo and record come
               from Kalshi-settled matches.
@@ -182,7 +158,6 @@ function PlayerRow(props: {
   const serving = inPlay && live?.server === idx;
   const lost = match.state === "post" && p.winner === false;
 
-  const sub = [rankText(p), utrText(p), p.elo ? `Elo ${p.elo}` : null, p.record].filter(Boolean).join(" · ");
   const pxBits: string[] = [];
   if (p.open !== null) pxBits.push(`Open ${cents(p.open)}`);
   if (p.close !== null && match.state !== "pre") pxBits.push(`Close ${cents(p.close)}`);
@@ -196,8 +171,7 @@ function PlayerRow(props: {
           {p.seed ? <span class="rank num">({p.seed})</span> : null}
           {serving && <span class="serve-dot" aria-label="Serving" />}
         </div>
-        <div class="team-sub num">{sub || (p.country ?? " ")}</div>
-        {pxBits.length > 0 && <div class="team-px num">{pxBits.join(" · ")}</div>}
+        <div class="team-sub num">{pxBits.join(" · ") || (p.country ?? " ")}</div>
       </div>
       <div class="sets num">
         {sets.map((s, i) => {
@@ -222,6 +196,34 @@ function PlayerRow(props: {
           <small>Yes</small>
         </button>
       )}
+    </div>
+  );
+}
+
+/** Skip the ratings grid only when neither player has anything to show. */
+const hasRatings = (m: TennisMatch) => m.teams.some((p) => p.rank || utrValue(p) || p.elo || p.record);
+
+/** Rankings and ratings, always shown, laid out like the live stats. */
+function RatingsBlock(props: { match: TennisMatch }) {
+  const { match: m } = props;
+  return (
+    <div class="live">
+      <div class="stat-grid ratings-grid num">
+        <span />
+        <span class="hd">Rank</span>
+        <span class="hd">UTR</span>
+        <span class="hd">Elo</span>
+        <span class="hd">{new Date().getFullYear()}</span>
+        {m.teams.map((p) => (
+          <>
+            <span class="tm">{p.short}</span>
+            <span class="v">{rankText(p) ?? "—"}</span>
+            <span class="v">{utrValue(p) ?? "—"}</span>
+            <span class="v">{p.elo ?? "—"}</span>
+            <span class="v">{p.record ?? "—"}</span>
+          </>
+        ))}
+      </div>
     </div>
   );
 }
