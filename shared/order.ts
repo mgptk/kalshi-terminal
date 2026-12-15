@@ -1,6 +1,6 @@
 // Game ordering: by tip-off time, then by the favorite's price (highest first).
 // Once a game has tipped, its price stops affecting the order so cards don't jump around.
-import type { TradeSide } from "./types.ts";
+import type { TennisMatch, TradeSide } from "./types.ts";
 
 /** The bits of a game or match that ordering needs (basketball games and tennis matches both fit). */
 export interface Orderable {
@@ -88,6 +88,8 @@ export class FrozenOrder {
 export interface TennisOrderable extends Orderable {
   /** ISO actual start, once seen in play. */
   started: string | null;
+  /** Live score: the number of sets started is the set being played. */
+  live: { sets: unknown[] } | null;
 }
 
 const maxOf = (vals: (number | null)[]): number | null => {
@@ -101,36 +103,93 @@ export const favClose = (m: Orderable) => maxOf(m.teams.map((t) => t.close));
 
 const ms = (iso: string | null) => (iso ? Date.parse(iso) : Number.POSITIVE_INFINITY);
 
-/**
- * Tennis order:
- * - live matches first, by the favorite's closing price (highest first), then actual start;
- * - interrupted next, ordered like live ones;
- * - upcoming next, by the favorite's opening price (highest first), then scheduled start;
- * - finished last, ordered like live ones.
- * Opening and closing prices don't change, so cards stay put. `fallback` prices a match
- * whose open/close isn't recorded yet (the close lands a minute or so after the start).
- */
+/** The set being played (or where play stopped); 0 before the start. */
+const setNo = (m: TennisOrderable) => (m.state === "in" || m.state === "interrupted" ? (m.live?.sets.length ?? 0) : 0);
+
 const GROUP = { in: 0, interrupted: 1, pre: 2, post: 3 } as const;
 
-export function sortTennis<G extends TennisOrderable>(matches: G[], fallback: (m: G) => number = currentFavPrice): G[] {
-  const group = (m: G) => GROUP[m.state];
-  const price = (m: G) => (m.state === "pre" ? favOpen(m) : favClose(m)) ?? fallback(m);
+/**
+ * Tennis order:
+ * - live matches first: latest set first (3rd before 2nd before 1st), then the favorite's
+ *   current price, highest first;
+ * - interrupted next, ordered the same way;
+ * - upcoming: the favorite's current price, highest first;
+ * - finished last, by the favorite's closing price.
+ * Ties go to the earlier start, then the ticker.
+ */
+export function sortTennis<G extends TennisOrderable>(matches: G[]): G[] {
+  const price = (m: G) => (m.state === "post" ? (favClose(m) ?? currentFavPrice(m)) : currentFavPrice(m));
   const start = (m: G) => (m.state === "pre" ? ms(m.tip) : ms(m.started ?? m.tip));
+  const key = new Map(matches.map((m) => [m.eventTicker, price(m)]));
   return [...matches].sort(
-    (a, b) => group(a) - group(b) || price(b) - price(a) || start(a) - start(b) || a.eventTicker.localeCompare(b.eventTicker),
+    (a, b) =>
+      GROUP[a.state] - GROUP[b.state] ||
+      setNo(b) - setNo(a) ||
+      key.get(b.eventTicker)! - key.get(a.eventTicker)! ||
+      start(a) - start(b) ||
+      a.eventTicker.localeCompare(b.eventTicker),
   );
 }
 
-/**
- * sortTennis with memory: for a live match whose closing price isn't recorded
- * yet, use the favorite's last price seen before it started instead of the
- * moving live price.
- */
-export class TennisOrder {
-  private lastPre = new Map<string, number>();
+/** Which player is the favorite (higher current price), or null when level or unpriced. */
+export function favoriteIdx(m: Orderable): 0 | 1 | null {
+  const [a, b] = m.teams.map(teamPrice);
+  if (a === null && b === null) return null;
+  if (b === null || (a !== null && a > b)) return 0;
+  if (a === null || b > a) return 1;
+  return null;
+}
 
-  sort<G extends TennisOrderable>(matches: G[]): G[] {
-    for (const m of matches) if (m.state === "pre") this.lastPre.set(m.eventTicker, currentFavPrice(m));
-    return sortTennis(matches, (m) => this.lastPre.get(m.eventTicker) ?? currentFavPrice(m));
+/**
+ * Tennis order that changes only when you ask for it. It's re-sorted (sortTennis) when the
+ * view changes, i.e. a filter chip is tapped; otherwise cards keep their places, new
+ * matches are added at the bottom and gone ones dropped, so nothing moves under your
+ * thumb. Which player is shown on the bottom row (the favorite) is fixed at the same time.
+ */
+export class TennisSnapshot {
+  private view: string | null = null;
+  private order: string[] = [];
+  private flip = new Map<string, boolean>();
+
+  arrange<G extends TennisOrderable>(matches: G[], view: string): G[] {
+    if (view !== this.view) {
+      this.view = view;
+      this.order = [];
+      this.flip.clear();
+    }
+    const byEv = new Map(matches.map((m) => [m.eventTicker, m]));
+    const kept = this.order.filter((ev) => byEv.has(ev));
+    const known = new Set(kept);
+    const fresh = sortTennis(matches.filter((m) => !known.has(m.eventTicker)));
+    const flip = new Map<string, boolean>();
+    for (const ev of kept) flip.set(ev, this.flip.get(ev)!);
+    for (const m of fresh) flip.set(m.eventTicker, favoriteIdx(m) === 0);
+    this.flip = flip;
+    this.order = [...kept, ...fresh.map((m) => m.eventTicker)];
+    return this.order.map((ev) => byEv.get(ev)!);
   }
+
+  /** Show this match's players swapped, so the favorite is on the bottom row. */
+  flipped(eventTicker: string): boolean {
+    return this.flip.get(eventTicker) ?? false;
+  }
+}
+
+/** The same match with its players swapped, live score and stats included. */
+export function flipMatch(m: TennisMatch): TennisMatch {
+  const sw = <T,>(x: [T, T]): [T, T] => [x[1], x[0]];
+  const other = (i: 0 | 1 | null) => (i === null ? null : ((1 - i) as 0 | 1));
+  const l = m.live;
+  return {
+    ...m,
+    teams: sw(m.teams),
+    live: l && {
+      ...l,
+      sets: l.sets.map((s) => ({ ...s, games: sw(s.games), ...(s.tb ? { tb: sw(s.tb) } : {}) })),
+      game: l.game && sw(l.game),
+      server: other(l.server),
+      winner: other(l.winner),
+      stats: l.stats && sw(l.stats),
+    },
+  };
 }
