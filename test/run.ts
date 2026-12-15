@@ -699,6 +699,11 @@ test("tennis order: live by set then favorite price, interrupted next, upcoming 
     sortTennis(list).map((x) => x.eventTicker),
     ["SET3-51", "SET2-85", "SET2-60", "SET1-95", "INT-90", "PRE-80-EARLY", "PRE-80-LATE", "PRE-55", "DONE"],
   );
+  // Watchlist view: upcoming by start time instead; the rest unchanged.
+  assert.deepEqual(
+    sortTennis(list, true).map((x) => x.eventTicker),
+    ["SET3-51", "SET2-85", "SET2-60", "SET1-95", "INT-90", "PRE-55", "PRE-80-EARLY", "PRE-80-LATE", "DONE"],
+  );
   assert.equal(favoriteIdx(list[0]), 0);
   assert.equal(favoriteIdx(list[1]), 1);
   assert.equal(favoriteIdx(m("X", "pre", 0, T(1), side(50), side(50))), null);

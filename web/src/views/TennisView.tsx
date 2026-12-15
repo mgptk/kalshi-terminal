@@ -95,10 +95,14 @@ export function TennisView(props: ViewProps) {
     return { st, tr };
   }, [board, activeEvents, watched, status, tour]);
 
-  // Live by set (latest first) then favorite's price; upcoming by favorite's price. Re-sorted
-  // only when a chip is tapped: until then new matches join at the bottom (see TennisSnapshot).
+  // Live by set (latest first) then favorite's price; upcoming by favorite's price, except in the
+  // watchlist, where upcoming go by start time. Re-sorted only when a chip is tapped: until then
+  // new matches join at the bottom (see TennisSnapshot).
   const snap = useRef(new TennisSnapshot());
-  const ordered = useMemo(() => snap.current.arrange(board?.matches ?? NONE, `${status}|${tour}`), [board, status, tour]);
+  const ordered = useMemo(
+    () => snap.current.arrange(board?.matches ?? NONE, `${status}|${tour}`, status === "watch"),
+    [board, status, tour],
+  );
   const matches = ordered.filter((m) => (tour === null || m.tour === tour) && statusOk(m, status));
 
   return (

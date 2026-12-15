@@ -113,11 +113,12 @@ const GROUP = { in: 0, interrupted: 1, pre: 2, post: 3 } as const;
  * - live matches first: latest set first (3rd before 2nd before 1st), then the favorite's
  *   current price, highest first;
  * - interrupted next, ordered the same way;
- * - upcoming: the favorite's current price, highest first;
+ * - upcoming: the favorite's current price, highest first (`upcomingByStart`: by start time,
+ *   earliest first, as in the watchlist view);
  * - finished last, by the favorite's closing price.
  * Ties go to the earlier start, then the ticker.
  */
-export function sortTennis<G extends TennisOrderable>(matches: G[]): G[] {
+export function sortTennis<G extends TennisOrderable>(matches: G[], upcomingByStart = false): G[] {
   const price = (m: G) => (m.state === "post" ? (favClose(m) ?? currentFavPrice(m)) : currentFavPrice(m));
   const start = (m: G) => (m.state === "pre" ? ms(m.tip) : ms(m.started ?? m.tip));
   const key = new Map(matches.map((m) => [m.eventTicker, price(m)]));
@@ -125,6 +126,7 @@ export function sortTennis<G extends TennisOrderable>(matches: G[]): G[] {
     (a, b) =>
       GROUP[a.state] - GROUP[b.state] ||
       setNo(b) - setNo(a) ||
+      (upcomingByStart && a.state === "pre" ? start(a) - start(b) : 0) ||
       key.get(b.eventTicker)! - key.get(a.eventTicker)! ||
       start(a) - start(b) ||
       a.eventTicker.localeCompare(b.eventTicker),
@@ -151,7 +153,7 @@ export class TennisSnapshot {
   private order: string[] = [];
   private flip = new Map<string, boolean>();
 
-  arrange<G extends TennisOrderable>(matches: G[], view: string): G[] {
+  arrange<G extends TennisOrderable>(matches: G[], view: string, upcomingByStart = false): G[] {
     if (view !== this.view) {
       this.view = view;
       this.order = [];
@@ -160,7 +162,10 @@ export class TennisSnapshot {
     const byEv = new Map(matches.map((m) => [m.eventTicker, m]));
     const kept = this.order.filter((ev) => byEv.has(ev));
     const known = new Set(kept);
-    const fresh = sortTennis(matches.filter((m) => !known.has(m.eventTicker)));
+    const fresh = sortTennis(
+      matches.filter((m) => !known.has(m.eventTicker)),
+      upcomingByStart,
+    );
     const flip = new Map<string, boolean>();
     for (const ev of kept) flip.set(ev, this.flip.get(ev)!);
     for (const m of fresh) flip.set(m.eventTicker, favoriteIdx(m) === 0);
