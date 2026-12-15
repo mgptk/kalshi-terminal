@@ -47,6 +47,8 @@ export interface KalshiMarket {
   occurrence_datetime?: string;
   yes_ask_dollars: string;
   yes_bid_dollars: string;
+  /** Kalshi exchange shard the market trades on (balances are held per shard). */
+  exchange_index?: number;
   no_ask_dollars: string;
   no_bid_dollars: string;
   last_price_dollars: string;
@@ -258,7 +260,9 @@ export async function kalshiAuthed<T = any>(
 
 export interface Portfolio {
   env: string;
-  cash: number; // dollars
+  cash: number; // dollars, all shards, rounded down to the cent
+  /** Cash on each Kalshi exchange shard (rounded down); an order can only use its market's shard. */
+  cashByShard: Record<string, number>;
   positionsValue: number; // dollars
   total: number; // dollars
   restingOrders: RestingOrder[];
@@ -283,6 +287,43 @@ export interface RestingOrder {
 
 let portfolioFetchedAt = 0;
 
+export interface KalshiBalance {
+  balance: number; // cents (whole)
+  balance_dollars?: string; // exact: up to 6 decimals (direct members' balances move in $0.0001 steps)
+  portfolio_value?: number; // cents, rounded down (deprecated)
+  portfolio_value_dollars?: string;
+  balance_breakdown?: { exchange_index: number; balance: string }[];
+}
+
+/**
+ * Dollars rounded DOWN to the cent. Kalshi balances carry sub-cent digits (e.g. $100.0058
+ * after a fill with a rounding fee); rounding those to the nearest cent would show, and let
+ * MAX spend, a cent that isn't there.
+ */
+export function floorCents(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return null;
+  return Math.floor(Math.round(n * 1e6) / 1e4) / 100; // via micro-dollars, so float noise can't cost a cent
+}
+
+/** Kalshi's balance response -> cash (total and per shard), positions value and total, all rounded down. */
+export function parseBalance(bal: KalshiBalance): Pick<Portfolio, "cash" | "cashByShard" | "positionsValue" | "total"> {
+  const cashExact = bal.balance_dollars != null ? Number(bal.balance_dollars) : bal.balance / 100;
+  const pvExact = bal.portfolio_value_dollars != null ? Number(bal.portfolio_value_dollars) : (bal.portfolio_value ?? 0) / 100;
+  const cashByShard: Record<string, number> = {};
+  for (const b of bal.balance_breakdown ?? []) {
+    const v = floorCents(b.balance);
+    if (v !== null) cashByShard[String(b.exchange_index)] = v;
+  }
+  return {
+    cash: floorCents(cashExact) ?? 0,
+    cashByShard,
+    positionsValue: floorCents(pvExact) ?? 0,
+    total: floorCents(cashExact + pvExact) ?? 0,
+  };
+}
+
 /**
  * Balance, positions and resting orders. `fresh` (after a fill pushed by the live feed) skips
  * the memo, but never more often than Kalshi's balance limit of 1 request per second allows.
@@ -294,18 +335,14 @@ export function getPortfolio(env: Env, fresh = false): Promise<Portfolio> {
   return cached(key, 2500, async () => {
     portfolioFetchedAt = Date.now();
     const [bal, orders, positions] = await Promise.all([
-      kalshiAuthed<{ balance: number; portfolio_value: number; balance_dollars?: string }>(env, "GET", "/portfolio/balance"),
+      kalshiAuthed<KalshiBalance>(env, "GET", "/portfolio/balance"),
       kalshiAuthed<{ orders: any[] }>(env, "GET", "/portfolio/orders?status=resting&limit=200"),
       // Non-zero holdings in unsettled markets.
       kalshiAuthed<{ market_positions?: any[] }>(env, "GET", "/portfolio/positions?count_filter=position&limit=1000"),
     ]);
-    const cash = bal.balance_dollars != null ? Number(bal.balance_dollars) : bal.balance / 100;
-    const positionsValue = (bal.portfolio_value ?? 0) / 100;
     return {
       env: env.KALSHI_ENV === "prod" ? "prod" : "demo",
-      cash,
-      positionsValue,
-      total: Math.round((cash + positionsValue) * 100) / 100,
+      ...parseBalance(bal),
       positions: (positions.market_positions ?? [])
         .filter((p) => isTradedTicker(String(p.ticker)))
         .map((p) => {

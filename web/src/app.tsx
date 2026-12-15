@@ -187,7 +187,8 @@ export function App() {
           team={{ ...trade.side, market: withLive(trade.side.market, feed.prices) }}
           matchup={trade.matchup}
           maxDollars={current.maxOrderDollars}
-          cash={portfolio?.cash ?? null}
+          cash={tradeCash(portfolio, trade.side.market?.shard)}
+          totalCash={portfolio?.cash ?? null}
           kalshiEnv={current.kalshiEnv}
           onClose={() => setTrade(null)}
           onPlaced={() => loadPortfolio(true)}
@@ -195,6 +196,16 @@ export function App() {
       )}
     </div>
   );
+}
+
+/**
+ * Cash an order on this market can use: what's on the market's Kalshi exchange shard.
+ * Orders placed through the API don't move money between shards (Kalshi's own app does).
+ */
+function tradeCash(p: PortfolioData | null, shard: number | undefined): number | null {
+  if (!p) return null;
+  const onShard = shard !== undefined ? p.cashByShard?.[String(shard)] : undefined;
+  return onShard ?? p.cash;
 }
 
 /** Shade the pinned portfolio bar once it's stuck to the top. */
