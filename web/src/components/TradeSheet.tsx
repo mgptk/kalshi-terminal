@@ -18,10 +18,12 @@ export function TradeSheet(props: {
   /** "Duke at UNC" / "Sinner vs Alcaraz" */
   matchup: string;
   maxDollars: number;
-  /** Cash this order can use (on the market's exchange shard), or null if the portfolio hasn't loaded. */
+  /**
+   * Cash this order can use, or null if the portfolio hasn't loaded. This is only the cash on the
+   * market's Kalshi exchange shard: API orders can't draw on other shards, so MAX and Optimize Fees
+   * size from it. Cash on other shards has to be moved at kalshi.com → Account → Exchange indexes.
+   */
   cash: number | null;
-  /** All cash across Kalshi's shards, for the note when some of it is elsewhere. */
-  totalCash?: number | null;
   kalshiEnv: string;
   onClose: () => void;
   onPlaced: () => void;
@@ -168,13 +170,6 @@ export function TradeSheet(props: {
                 <button onClick={() => setAmount(fmtAmount((Number(amount) || 0) + q))}>+${q}</button>
               ))}
             </div>
-            {props.cash !== null && props.totalCash != null && props.totalCash - props.cash >= 0.01 && (
-              <p class="help" style="margin-top:6px">
-                {usd(props.cash)} of your {usd(props.totalCash)} cash is on this market’s Kalshi exchange shard, so that’s what MAX
-                uses. Orders from here can’t move money between shards; transfer the rest at kalshi.com → Account → Exchange
-                indexes.
-              </p>
-            )}
             <button class="optimize" disabled={!canOptimize} onClick={() => opt && setAmount(fmtAmount(opt.dollars))}>
               <span>Optimize Fees</span>
               <span class="hint num">

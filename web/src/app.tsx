@@ -188,7 +188,6 @@ export function App() {
           matchup={trade.matchup}
           maxDollars={current.maxOrderDollars}
           cash={tradeCash(portfolio, trade.side.market?.shard)}
-          totalCash={portfolio?.cash ?? null}
           kalshiEnv={current.kalshiEnv}
           onClose={() => setTrade(null)}
           onPlaced={() => loadPortfolio(true)}

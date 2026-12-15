@@ -22,7 +22,7 @@ A phone-first terminal for trading Kalshi men's college basketball game-winner m
 
 **Watchlist:** tap ☆ on any game or match. The list is shared across devices. A game leaves it on its own once Kalshi has officially settled it (every market in the event `finalized`, checked every 5 minutes); anything older than 3 days is dropped as well.
 
-**Trading:** buy YES with limit orders only, sized in dollars. Contracts are floored to Kalshi's 0.01 granularity. You can choose *Good until cancelled* or *Fill now or cancel*. Each order needs a second tap to confirm and is capped at `MAX_ORDER_DOLLARS`. MAX (and Optimize Fees) use only the cash on the market's exchange shard, because API orders can't draw on other shards the way Kalshi's own app does. If some cash sits on another shard, the order sheet says so; move it at kalshi.com → Account → Exchange indexes.
+**Trading:** buy YES with limit orders only, sized in dollars. Contracts are floored to Kalshi's 0.01 granularity. You can choose *Good until cancelled* or *Fill now or cancel*. Each order needs a second tap to confirm and is capped at `MAX_ORDER_DOLLARS`. MAX (and Optimize Fees) use only the cash on the market's exchange shard, because API orders can't draw on other shards the way Kalshi's own app does. Cash on other shards isn't used; move it at kalshi.com → Account → Exchange indexes.
 
 ## Setup
 
