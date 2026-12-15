@@ -10,6 +10,7 @@ import { matchEvents } from "../worker/board.ts";
 import { closeFrom, openFrom } from "../worker/prices.ts";
 import { addDays, etDateKey, etMidnightTs, kalshiDateCode } from "../worker/util.ts";
 import { requireAccess } from "../worker/access.ts";
+import { eventSettled, pruneSettled, setWatched } from "../worker/watchlist.ts";
 import { favoriteIdx, flipMatch, FrozenOrder, sortGames, sortTennis, TennisSnapshot } from "../shared/order.ts";
 import { estimateStart, GAME_SEC, noteStarts } from "../worker/tennis/starts.ts";
 import { feeOptimizedDollars, maxOrderDollars } from "../shared/orderMath.ts";
@@ -714,6 +715,40 @@ test("tennis starts: first sighting in play, estimated back by games played, ear
   assert.deepEqual(d1, { A: now - GAME_SEC }); // B hasn't started
   const d2 = await noteStarts(env, new Map([["A", live("live", [[5, 5]])]]), sm, now + 3000);
   assert.equal(d2.A, now - GAME_SEC); // never moved later
+});
+
+test("watchlist: settled games drop off; undecided, disputed and future games stay", async () => {
+  assert.equal(eventSettled([{ status: "finalized" }, { status: "finalized" }]), true);
+  assert.equal(eventSettled([{ status: "finalized" }, { status: "determined" }]), false); // can still be disputed
+  assert.equal(eventSettled([{ status: "disputed" }, { status: "finalized" }]), false);
+  assert.equal(eventSettled([]), false);
+
+  const store = new Map<string, string>();
+  const env: any = { KV: { get: async (k: string) => (store.has(k) ? JSON.parse(store.get(k)!) : null), put: async (k: string, v: string) => void store.set(k, v) } };
+  const now = Date.parse("2026-12-15T18:00:00Z");
+  const status: Record<string, string[]> = {
+    "KXNCAAMBGAME-26DEC14DUKEUNC": ["finalized", "finalized"], // settled: removed
+    "KXITFMATCH-26DEC15AAABBB": ["determined", "determined"], // result known, settlement pending: kept
+    "KXATPMATCH-26DEC15CCCDDD": ["active", "active"], // in play: kept
+  };
+  const asked: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string) => {
+    const ev = new URL(url).searchParams.get("event_ticker")!;
+    asked.push(ev);
+    return new Response(JSON.stringify({ markets: (status[ev] ?? []).map((s) => ({ status: s })) }), { status: 200 });
+  }) as any;
+  try {
+    for (const t of [...Object.keys(status), "KXNCAAMBGAME-26DEC20FUTURE", "KXNCAAMBGAME-26DEC01OLDGAME"]) store.set("watchlist:v1", JSON.stringify([...(JSON.parse(store.get("watchlist:v1") ?? "[]")), t]));
+    const removed = await pruneSettled(env, now);
+    assert.deepEqual(removed, ["KXNCAAMBGAME-26DEC14DUKEUNC"]);
+    assert.deepEqual(JSON.parse(store.get("watchlist:v1")!), ["KXITFMATCH-26DEC15AAABBB", "KXATPMATCH-26DEC15CCCDDD", "KXNCAAMBGAME-26DEC20FUTURE"]);
+    assert.ok(!asked.includes("KXNCAAMBGAME-26DEC20FUTURE")); // not checked: can't have settled
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  // Toggling still works through the same path.
+  assert.ok((await setWatched(env, "KXATPMATCH-26DEC15CCCDDD", false)).every((t) => t !== "KXATPMATCH-26DEC15CCCDDD"));
 });
 
 // ---- Live feed ------------------------------------------------------------------

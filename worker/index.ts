@@ -5,7 +5,7 @@ import { cancelOrder, getPortfolio, placeOrder } from "./kalshi.ts";
 import { chart, updatePx } from "./prices.ts";
 import { backfillResults, getRanks, getTeams, importKenpom, refreshRanks, retryMissingRanks } from "./ranks.ts";
 import { clearCached, type Env, etDateKey, HttpError, json } from "./util.ts";
-import { setWatched } from "./watchlist.ts";
+import { pruneSettled, setWatched } from "./watchlist.ts";
 import { buildTennisBoard, FAST_LIVE_MAX, fastLive, utrOrder, pxKey, tennisPxTargets, tennisToday } from "./tennis/board.ts";
 import { getTennisRanks, refreshTennisRanks, retryTennisRanks, updateUtr } from "./tennis/ranks.ts";
 import { eloStep } from "./tennis/elo.ts";
@@ -213,6 +213,12 @@ async function every5min(env: Env) {
   });
   await step("tennis ranks", () => retryTennisRanks(env));
   await step("tennis elo", async () => console.log(await eloStep(env, 6)));
+
+  // Both sports: drop watched games once Kalshi has settled them.
+  await step("watchlist", async () => {
+    const removed = await pruneSettled(env);
+    if (removed.length) console.log(`watchlist: removed settled ${removed.join(", ")}`);
+  });
 }
 
 async function daily(env: Env) {
