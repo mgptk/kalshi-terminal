@@ -10,7 +10,7 @@ import { matchEvents } from "../worker/board.ts";
 import { closeFrom, openFrom } from "../worker/prices.ts";
 import { addDays, etDateKey, etMidnightTs, kalshiDateCode } from "../worker/util.ts";
 import { requireAccess } from "../worker/access.ts";
-import { FrozenOrder, sortGames, sortTennis, TennisOrder } from "../shared/order.ts";
+import { favoriteIdx, flipMatch, FrozenOrder, sortGames, sortTennis, TennisSnapshot } from "../shared/order.ts";
 import { estimateStart, GAME_SEC, noteStarts } from "../worker/tennis/starts.ts";
 import { feeOptimizedDollars, maxOrderDollars } from "../shared/orderMath.ts";
 import { parseLive, parseMatches, parsePlayer } from "../worker/tennis/kalshiTennis.ts";
@@ -635,37 +635,67 @@ test("tennis: Elo pairs settled halves across pages and rates winners up", () =>
   assert.ok(seeded.players.T[0] - seeded.players.J[0] > 400); // tour starter stays well above an ITF starter
 });
 
-test("tennis order: live by favorite close, interrupted next, upcoming by favorite open, ties by start, finished last", () => {
-  const side = (open: number | null, close: number | null, ask: number | null = null) =>
-    ({ name: "", abbr: "", market: ask === null ? null : { ticker: "", yesAsk: ask, yesBid: null, last: null, status: "active", result: null }, open, close }) as any;
-  const m = (ev: string, state: "pre" | "in" | "interrupted" | "post", tip: string, started: string | null, a: any, b: any) =>
-    ({ eventTicker: ev, state, tip, started, teams: [a, b] }) as any;
-  const T = (h: number, min = 0) => `2026-12-10T${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}:00Z`;
+test("tennis order: live by set then favorite price, interrupted next, upcoming by favorite price, finished last", () => {
+  const side = (ask: number | null, close: number | null = null) =>
+    ({ name: "", abbr: "", market: ask === null ? null : { ticker: "", yesAsk: ask, yesBid: null, last: null, status: "active", result: null }, open: null, close }) as any;
+  const m = (ev: string, state: string, sets: number, tip: string, a: any, b: any) =>
+    ({ eventTicker: ev, state, tip, started: state === "pre" ? null : tip, live: sets ? { sets: Array(sets).fill({ games: [0, 0] }) } : null, teams: [a, b] }) as any;
+  const T = (h: number) => `2026-12-10T${String(h).padStart(2, "0")}:00:00Z`;
   const list = [
-    m("PRE-LOW", "pre", T(12), null, side(55, null), side(45, null)), // fav open 55
-    m("PRE-HIGH-LATE", "pre", T(15), null, side(20, null), side(80, null)), // fav open 80, later
-    m("PRE-HIGH-EARLY", "pre", T(14), null, side(80, null), side(20, null)), // fav open 80, earlier
-    m("LIVE-70", "in", T(9), T(10, 30), side(60, 70), side(40, 30)), // fav close 70
-    m("LIVE-90-LATE", "in", T(9), T(11), side(85, 90), side(15, 10)), // fav close 90, started 11:00
-    m("LIVE-90-EARLY", "in", T(11), T(10), side(85, 90), side(15, 10)), // fav close 90, started 10:00 (actual, not scheduled)
-    m("DONE", "post", T(8), T(8), side(99, 99), side(1, 1)),
-    m("INT-60", "interrupted", T(9), T(9), side(55, 60), side(45, 40)), // fav close 60
-    m("INT-95", "interrupted", T(9), T(9, 30), side(90, 95), side(10, 5)), // fav close 95
+    m("PRE-55", "pre", 0, T(12), side(55), side(47)),
+    m("PRE-80-LATE", "pre", 0, T(15), side(22), side(80)),
+    m("PRE-80-EARLY", "pre", 0, T(14), side(80), side(22)),
+    m("SET1-95", "in", 1, T(9), side(95), side(6)),
+    m("SET2-60", "in", 2, T(9), side(60), side(42)),
+    m("SET2-85", "in", 2, T(10), side(15), side(85)),
+    m("SET3-51", "in", 3, T(8), side(51), side(50)),
+    m("INT-90", "interrupted", 1, T(8), side(90), side(11)),
+    m("DONE", "post", 2, T(7), side(null, 99), side(null, 2)),
   ];
   assert.deepEqual(
     sortTennis(list).map((x) => x.eventTicker),
-    ["LIVE-90-EARLY", "LIVE-90-LATE", "LIVE-70", "INT-95", "INT-60", "PRE-HIGH-EARLY", "PRE-HIGH-LATE", "PRE-LOW", "DONE"],
+    ["SET3-51", "SET2-85", "SET2-60", "SET1-95", "INT-90", "PRE-80-EARLY", "PRE-80-LATE", "PRE-55", "DONE"],
   );
+  assert.equal(favoriteIdx(list[0]), 0);
+  assert.equal(favoriteIdx(list[1]), 1);
+  assert.equal(favoriteIdx(m("X", "pre", 0, T(1), side(50), side(50))), null);
+  assert.equal(favoriteIdx(m("X", "pre", 0, T(1), side(null), side(30))), 1);
+});
 
-  // A live match whose close isn't recorded yet keeps the favorite's last pre-start price, not the live one.
-  const o = new TennisOrder();
-  const a = m("A", "pre", T(12), null, side(60, null, 75), side(40, null, 26));
-  const b = m("B", "in", T(10), T(10), side(50, 72), side(50, 28));
-  o.sort([a, b]);
-  const aLive = m("A", "in", T(12), T(12), side(60, null, 95), side(40, null, 6)); // live price jumped to 95
-  assert.deepEqual(o.sort([aLive, b]).map((x) => x.eventTicker), ["A", "B"]); // 75 (last pre) > 72
-  const aLive2 = m("A", "in", T(12), T(12), side(60, 70, 95), side(40, 30, 6)); // close recorded: 70
-  assert.deepEqual(o.sort([aLive2, b]).map((x) => x.eventTicker), ["B", "A"]);
+test("tennis order only changes when the view changes; new matches join at the bottom; favorite on the bottom row", () => {
+  const side = (ask: number) => ({ name: "", abbr: "", market: { ticker: "", yesAsk: ask, yesBid: null, last: null, status: "active", result: null }, open: null, close: null }) as any;
+  const m = (ev: string, a: number, b: number) => ({ eventTicker: ev, state: "pre", tip: "2026-12-10T12:00:00Z", started: null, live: null, teams: [side(a), side(b)] }) as any;
+  const s = new TennisSnapshot();
+  const ids = (xs: any[]) => xs.map((x) => x.eventTicker);
+  assert.deepEqual(ids(s.arrange([], "null|null")), []); // board not loaded yet
+  assert.deepEqual(ids(s.arrange([m("A", 60, 41), m("B", 20, 81)], "null|null")), ["B", "A"]);
+  assert.equal(s.flipped("A"), true); // favorite listed first: show it on the bottom
+  assert.equal(s.flipped("B"), false);
+  // Prices move and a match is added: nothing moves, the new one goes last.
+  assert.deepEqual(ids(s.arrange([m("A", 90, 11), m("B", 20, 81), m("C", 95, 6)], "null|null")), ["B", "A", "C"]);
+  assert.equal(s.flipped("A"), true);
+  // A match drops off: the rest keep their places.
+  assert.deepEqual(ids(s.arrange([m("A", 90, 11), m("C", 95, 6)], "null|null")), ["A", "C"]);
+  // A new view re-sorts everything and re-picks favorites.
+  assert.deepEqual(ids(s.arrange([m("A", 10, 91), m("B", 20, 81), m("C", 95, 6)], "pre|null")), ["C", "A", "B"]);
+  assert.equal(s.flipped("A"), false);
+  assert.equal(s.flipped("C"), true);
+});
+
+test("tennis: flipping a match swaps players, score, server, winner and stats together", () => {
+  const st = (n: number) => ({ aces: n }) as any;
+  const match = {
+    teams: [{ name: "Fav" }, { name: "Dog" }],
+    live: { sets: [{ games: [6, 7], tb: [5, 7] }, { games: [3, 1] }], game: ["40", "15"], server: 0, winner: null, stats: [st(5), st(1)] },
+  } as any;
+  const f = flipMatch(match);
+  assert.deepEqual(f.teams.map((t: any) => t.name), ["Dog", "Fav"]);
+  assert.deepEqual(f.live!.sets, [{ games: [7, 6], tb: [7, 5] }, { games: [1, 3] }]);
+  assert.deepEqual(f.live!.game, ["15", "40"]);
+  assert.equal(f.live!.server, 1);
+  assert.equal(f.live!.winner, null);
+  assert.deepEqual(f.live!.stats!.map((x) => x.aces), [1, 5]);
+  assert.equal(flipMatch({ teams: [1, 2], live: null } as any).live, null);
 });
 
 test("tennis starts: first sighting in play, estimated back by games played, earliest wins", async () => {

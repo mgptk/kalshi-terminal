@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { TennisBoard, TennisLive, TennisMatch, TennisTour } from "../../../shared/types.ts";
 import { api } from "../api.ts";
-import { TennisOrder } from "../../../shared/order.ts";
+import { flipMatch, TennisSnapshot } from "../../../shared/order.ts";
 import { TennisCard } from "../components/TennisCard.tsx";
 import { TennisSettingsSheet } from "../components/TennisSettingsSheet.tsx";
 import { FAST_MS, updatedLabel, usePoll, type ViewProps } from "./common.ts";
@@ -95,9 +95,10 @@ export function TennisView(props: ViewProps) {
     return { st, tr };
   }, [board, activeEvents, watched, status, tour]);
 
-  // Live by favorite's close, upcoming by favorite's open (ties: start time); finished last.
-  const orderRef = useRef(new TennisOrder());
-  const ordered = useMemo(() => orderRef.current.sort(board?.matches ?? []), [board]);
+  // Live by set (latest first) then favorite's price; upcoming by favorite's price. Re-sorted
+  // only when a chip is tapped: until then new matches join at the bottom (see TennisSnapshot).
+  const snap = useRef(new TennisSnapshot());
+  const ordered = useMemo(() => snap.current.arrange(board?.matches ?? NONE, `${status}|${tour}`), [board, status, tour]);
   const matches = ordered.filter((m) => (tour === null || m.tour === tour) && statusOk(m, status));
 
   return (
@@ -142,7 +143,7 @@ export function TennisView(props: ViewProps) {
         {matches.map((m) => (
           <TennisCard
             key={m.eventTicker}
-            match={withFresh(m)}
+            match={snap.current.flipped(m.eventTicker) ? flipMatch(withFresh(m)) : withFresh(m)}
             streaming={isStreaming(m, props.livePrices)}
             orders={props.ordersByEvent[m.eventTicker] ?? []}
             positions={props.positionsByEvent[m.eventTicker] ?? []}

@@ -1032,6 +1032,10 @@ textarea.paste {
   grid-template-columns: minmax(0, 1fr) repeat(5, auto);
   column-gap: 10px;
 }
+/* Ratings sit directly above the live stats: one divider between them is enough. */
+.live + .live {
+  border-top-style: dashed;
+}
 
 /* ---------- Live feed ---------- */
 .stream-dot {
