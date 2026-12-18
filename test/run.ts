@@ -10,6 +10,7 @@ import { matchEvents } from "../worker/board.ts";
 import { closeFrom, openFrom } from "../worker/prices.ts";
 import { addDays, etDateKey, etMidnightTs, kalshiDateCode } from "../worker/util.ts";
 import { requireAccess } from "../worker/access.ts";
+import { roundLabel } from "../web/src/format.ts";
 import { decidedOnBoard, eventDecided, pruneDecided, setWatched } from "../worker/watchlist.ts";
 import { favoriteIdx, flipMatch, FrozenOrder, sortGames, sortTennis, TennisSnapshot } from "../shared/order.ts";
 import { estimateStart, GAME_SEC, noteStarts } from "../worker/tennis/starts.ts";
@@ -708,6 +709,13 @@ test("tennis order: live by set then favorite price, interrupted next, upcoming 
   assert.equal(favoriteIdx(list[1]), 1);
   assert.equal(favoriteIdx(m("X", "pre", 0, T(1), side(50), side(50))), null);
   assert.equal(favoriteIdx(m("X", "pre", 0, T(1), side(null), side(30))), 1);
+});
+
+test("tennis round labels: R16, QF, SF; others as sent", () => {
+  assert.deepEqual(
+    ["Round of 16", "Round Of 16", "Quarterfinal", "Quarterfinals", "Semifinal", "Final", "Round of 32", "Qualification Final", ""].map(roundLabel),
+    ["R16", "R16", "QF", "QF", "SF", "Final", "Round of 32", "Qualification Final", ""],
+  );
 });
 
 test("tennis order only changes when the view changes; new matches join at the bottom; favorite on the bottom row", () => {
