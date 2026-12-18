@@ -18,3 +18,10 @@ export const tipTime = (iso: string | null) => (iso ? timeFmt.format(new Date(is
 export const rank = (v: number | undefined | null) => (v === undefined || v === null ? "—" : String(v));
 
 export const pct = (v: number | undefined) => (v === undefined || Number.isNaN(v) ? "—" : `${Math.round(v)}%`);
+
+/** Tennis round, shortened so it fits ahead of the tournament name. Others are shown as Kalshi sends them. */
+const ROUND_ABBR: Record<string, string> = { "round of 16": "R16", quarterfinal: "QF", semifinal: "SF" };
+export const roundLabel = (round: string) => {
+  const r = round.trim();
+  return ROUND_ABBR[r.toLowerCase().replace(/s$/, "")] ?? r;
+};

@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import type { TennisMatch, TennisPlayer, TennisSetScore, TennisStats } from "../../../shared/types.ts";
-import { cents, compactNum, tipTime } from "../format.ts";
+import { cents, compactNum, roundLabel, tipTime } from "../format.ts";
 import { PriceChart } from "./Chart.tsx";
 import { ExpandButton, type Order, OrderPill, type Position, PositionLine, Star } from "./CardBits.tsx";
 
@@ -34,8 +34,8 @@ export function TennisCard(props: {
   const [a, b] = m.teams;
   const live = m.live;
   const sets = m.state === "pre" ? [] : (live?.sets ?? []);
-  // The tour tag already says "Challenger".
-  const where = [m.tournament.replace(/^(ATP|WTA) Challenger /, ""), m.round].filter(Boolean).join(" · ");
+  // Round first so a long tournament name is what gets cut off. The tour tag already says "Challenger".
+  const where = [roundLabel(m.round), m.tournament.replace(/^(ATP|WTA) Challenger /, "")].filter(Boolean).join(" · ");
 
   return (
     <div class="card">
