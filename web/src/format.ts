@@ -19,9 +19,14 @@ export const rank = (v: number | undefined | null) => (v === undefined || v === 
 
 export const pct = (v: number | undefined) => (v === undefined || Number.isNaN(v) ? "—" : `${Math.round(v)}%`);
 
-/** Tennis round, shortened so it fits ahead of the tournament name. Others are shown as Kalshi sends them. */
-const ROUND_ABBR: Record<string, string> = { "round of 16": "R16", quarterfinal: "QF", semifinal: "SF" };
+/**
+ * Tennis round, shortened so it fits ahead of the tournament name: "Round of N" -> RN,
+ * Quarterfinal -> QF, Semifinal -> SF. Others (Final included) are shown as Kalshi sends them.
+ */
+const ROUND_ABBR: Record<string, string> = { quarterfinal: "QF", semifinal: "SF" };
 export const roundLabel = (round: string) => {
   const r = round.trim();
+  const of = r.match(/^round of (\d+)$/i);
+  if (of) return `R${of[1]}`;
   return ROUND_ABBR[r.toLowerCase().replace(/s$/, "")] ?? r;
 };

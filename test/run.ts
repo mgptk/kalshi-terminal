@@ -711,10 +711,10 @@ test("tennis order: live by set then favorite price, interrupted next, upcoming 
   assert.equal(favoriteIdx(m("X", "pre", 0, T(1), side(null), side(30))), 1);
 });
 
-test("tennis round labels: R16, QF, SF; others as sent", () => {
+test("tennis round labels: Round of N -> RN, QF, SF; others as sent", () => {
   assert.deepEqual(
-    ["Round of 16", "Round Of 16", "Quarterfinal", "Quarterfinals", "Semifinal", "Final", "Round of 32", "Qualification Final", ""].map(roundLabel),
-    ["R16", "R16", "QF", "QF", "SF", "Final", "Round of 32", "Qualification Final", ""],
+    ["Round of 16", "Round Of 16", "Round of 32", "Round Of 64", "round of 128", "Quarterfinal", "Quarterfinals", "Semifinal", "Final", "Qualification Round 1", "Qualification Final", "Round", ""].map(roundLabel),
+    ["R16", "R16", "R32", "R64", "R128", "QF", "QF", "SF", "Final", "Qualification Round 1", "Qualification Final", "Round", ""],
   );
 });
 
